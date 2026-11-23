@@ -10,6 +10,7 @@ import { FetchHttpTransport } from '../adapters/todoist/FetchHttpTransport.js';
 import { PdfKitShoppingListRenderer } from '../adapters/pdf/PdfKitShoppingListRenderer.js';
 import { TimerSleeper } from '../adapters/todoist/ports/Sleeper.js';
 import { TodoistClient } from '../adapters/todoist/TodoistClient.js';
+import { PostgresPackingRepository } from '../adapters/postgres/PostgresPackingRepository.js';
 import { PostgresLoopRepository } from '../adapters/postgres/PostgresLoopRepository.js';
 import { PostgresTagRepository } from '../adapters/postgres/PostgresTagRepository.js';
 import { TagService } from '../application/TagService.js';
@@ -203,7 +204,8 @@ export class RestControllerFactory {
           method: request.method,
           path: request.path
         });
-      }
+      },
+      new PostgresPackingRepository(this.config.requiredDatabaseUrl())
     );
   }
 }

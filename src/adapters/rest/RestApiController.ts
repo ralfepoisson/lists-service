@@ -1,3 +1,9 @@
+import type {
+  PackingRepository,
+  SavedPackingTrip
+} from '../../application/ports/PackingRepository.js';
+import { parsePackingTemplate, parsePackingTripEdit } from '../../domain/PackingTemplateInput.js';
+import { PackingTrip } from '../../domain/PackingTrip.js';
 import type { TaskListService } from '../../application/TaskListService.js';
 import type {
   LoopService,
@@ -14,6 +20,9 @@ import {
   DestructiveActionNotConfirmedError,
   ProviderRetentionRequiredError,
   AuthorizationForbiddenError,
+  DestructiveActionNotConfirmedError,
+  PackingTemplateUnavailableError,
+  PackingTripUnavailableError,
   RouteNotFoundError,
   ValidationError
 } from '../../domain/errors.js';
@@ -45,7 +54,8 @@ export class RestApiController {
     private readonly loopService: LoopService,
     private readonly tagService: TagService,
     private readonly heartbeatCheck: HeartbeatCheck,
-    private readonly accountAccess?: (request: RestRequest) => Promise<void>
+    private readonly accountAccess?: (request: RestRequest) => Promise<void>,
+    private readonly packingRepository?: PackingRepository
   ) {}
 
   async handle(request: RestRequest): Promise<RestResponse> {
@@ -319,6 +329,10 @@ export class RestApiController {
         throw new ValidationError('Confirm disconnection with the current connection version.');
       await this.taskListServices.disconnectConnection(owner.accountId, owner.sub, Number(version));
       return { statusCode: 204, headers: { 'cache-control': 'no-store' }, body: '' };
+    }
+    if (request.path.startsWith('/v1/packing/')) {
+      const owner = this.requireLife2Principal(principal);
+      return this.routePacking(request, owner.accountId);
     }
     if (request.path === '/v1/loops' || request.path.startsWith('/v1/loops/')) {
       const life2Principal = this.requireLife2Principal(principal);
@@ -787,6 +801,149 @@ export class RestApiController {
       );
     }
     throw new RouteNotFoundError();
+  }
+
+  private async routePacking(request: RestRequest, owner: string): Promise<RestResponse> {
+    const repository = this.packingRepository;
+    if (!repository) throw new RouteNotFoundError();
+    const route =
+      /^\/v1\/packing\/(templates|trips)(?:\/([^/]+)(?:\/(duplicate|check-state))?)?$/u.exec(
+        request.path
+      );
+    if (!route) throw new RouteNotFoundError();
+    const [, resource, resourceId, action] = route;
+    const templates = resource === 'templates';
+    const { method, requestId } = request;
+
+    if (!resourceId && method === 'GET') {
+      const data = templates
+        ? await repository.listTemplates(owner)
+        : (await repository.listTrips(owner)).map((trip) => this.publicPackingTrip(trip));
+      return this.success(200, data, requestId);
+    }
+    if (!resourceId && method === 'POST') {
+      const values = this.parseObjectBody(request.body);
+      if (templates) {
+        this.onlyFields(values, ['name', 'categories']);
+        return this.success(
+          201,
+          await repository.createTemplate(owner, parsePackingTemplate(values)),
+          requestId
+        );
+      }
+      this.onlyFields(values, ['name', 'templateId', 'creationKey', 'startsOn', 'endsOn']);
+      const draft = parsePackingTripEdit({ ...values, categories: [] });
+      const trip = await repository.createTrip(owner, {
+        name: draft.name,
+        templateId: this.packingUuid(values['templateId']),
+        creationKey: this.packingUuid(values['creationKey']),
+        ...(draft.startsOn ? { startsOn: draft.startsOn } : {}),
+        ...(draft.endsOn ? { endsOn: draft.endsOn } : {})
+      });
+      return this.success(201, this.publicPackingTrip(trip), requestId);
+    }
+    if (!resourceId) throw new RouteNotFoundError();
+    const id = this.packingUuid(resourceId);
+    if (!action && method === 'GET') {
+      if (templates) {
+        const template = await repository.findTemplate(owner, id);
+        if (!template) throw new PackingTemplateUnavailableError();
+        return this.success(200, template, requestId);
+      }
+      const trip = await repository.findTrip(owner, id);
+      if (!trip) throw new PackingTripUnavailableError();
+      return this.success(200, this.publicPackingTrip(trip), requestId);
+    }
+    if (!action && method === 'DELETE') {
+      if (request.headers['x-confirm-destructive-action'] !== 'true')
+        throw new DestructiveActionNotConfirmedError();
+      const revision = this.packingRevision(request);
+      if (templates) await repository.retireTemplate(owner, id, revision);
+      else await repository.retireTrip(owner, id, revision);
+      return { statusCode: 204, headers: { 'cache-control': 'no-store' }, body: '' };
+    }
+    if (!action && method === 'PUT') {
+      const values = this.parseObjectBody(request.body);
+      const revision = this.packingRevision(request);
+      if (templates) {
+        this.onlyFields(values, ['name', 'categories']);
+        const template = await repository.updateTemplate(
+          owner,
+          id,
+          revision,
+          parsePackingTemplate(values)
+        );
+        return this.success(200, template, requestId);
+      }
+      this.onlyFields(values, ['name', 'categories', 'startsOn', 'endsOn']);
+      const trip = await repository.updateTrip(owner, id, revision, parsePackingTripEdit(values));
+      return this.success(200, this.publicPackingTrip(trip), requestId);
+    }
+    if (templates && action === 'duplicate' && method === 'POST') {
+      const values = this.parseObjectBody(request.body);
+      this.onlyFields(values, ['name']);
+      const name = this.requiredString(values['name'], 'name');
+      const template = await repository.duplicateTemplate(
+        owner,
+        id,
+        this.packingRevision(request),
+        name
+      );
+      return this.success(201, template, requestId);
+    }
+    if (!templates && action === 'check-state' && method === 'PATCH') {
+      const values = this.parseObjectBody(request.body);
+      this.onlyFields(values, ['categoryId', 'itemId', 'checked']);
+      const checked = values['checked'];
+      if (typeof checked !== 'boolean') throw new ValidationError('checked must be a boolean.');
+      const trip = await repository.setTripItemChecked(
+        owner,
+        id,
+        this.packingRevision(request),
+        this.requiredString(values['categoryId'], 'categoryId'),
+        this.requiredString(values['itemId'], 'itemId'),
+        checked
+      );
+      return this.success(200, this.publicPackingTrip(trip), requestId);
+    }
+    throw new RouteNotFoundError();
+  }
+
+  private requiredString(value: unknown, name: string): string {
+    if (typeof value !== 'string' || !value.trim() || value.length > 160 || value.includes('\0')) {
+      throw new ValidationError(`Invalid packing ${name}.`);
+    }
+    return value;
+  }
+
+  private packingUuid(value: unknown): string {
+    if (typeof value !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/iu.test(value)) {
+      throw new ValidationError('Packing record IDs and creation keys must be UUIDs.');
+    }
+    return value.toLowerCase();
+  }
+
+  private packingRevision(request: RestRequest): number {
+    const value = request.headers['if-match'];
+    if (!value || !/^[1-9]\d{0,9}$/u.test(value) || Number(value) > 2147483647) {
+      throw new ValidationError('Supply the current positive packing revision in If-Match.');
+    }
+    return Number(value);
+  }
+
+  private publicPackingTrip(trip: SavedPackingTrip): Omit<SavedPackingTrip, 'deletedAt'> & {
+    readonly progress: ReturnType<PackingTrip['progress']>;
+  } {
+    return {
+      id: trip.id,
+      name: trip.name,
+      revision: trip.revision,
+      template: trip.template,
+      categories: trip.categories,
+      startsOn: trip.startsOn,
+      endsOn: trip.endsOn,
+      progress: PackingTrip.restore(trip).progress()
+    };
   }
 
   private requireLife2Principal(

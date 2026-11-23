@@ -9,8 +9,8 @@ supports owner-scoped template creation, listing, opening, duplication, editing
 and retirement. Template edits use revision checks. Import replay keeps the
 owner's later edits and respects retirement. The offline importer takes a
 private Notion capture and requires an explicit owner and capture SHA-256. Trip edits,
-check-state updates, history and retirement run against PostgreSQL. REST and
-Webapp wiring remain pending.
+check-state updates, history and retirement run against PostgreSQL. The authenticated
+REST API exposes templates and trips. Webapp wiring remains pending.
 
 ## Persistence and planned API contract
 
@@ -41,10 +41,23 @@ Webapp wiring remain pending.
 
 The logical ERD records the schema and the same-account template foreign key.
 The schema stores optional dates, row revisions, tombstones and the trip creation
-request hash and key. Before exposing the API, validate the ordered snapshot
-shape and derive the owner from a verified Life² session at the adapter.
-Update the API specification with the REST wiring. Continue to verify that existing Lists API behavior and the
-Todoist-owned workflows retain their contracts.
+request hash and key. The API validates the ordered snapshot and derives the owner from the verified
+Life² session. The OpenAPI specification describes request and response shapes.
+
+## Authenticated REST
+
+- `GET/POST /v1/packing/templates` lists and creates templates.
+- `GET/PUT/DELETE /v1/packing/templates/{id}` opens, replaces or retires one.
+- `POST /v1/packing/templates/{id}/duplicate` copies the selected revision.
+- `GET/POST /v1/packing/trips` lists history and creates a named snapshot.
+- `GET/PUT/DELETE /v1/packing/trips/{id}` opens, replaces or retires one.
+- `PATCH /v1/packing/trips/{id}/check-state` sets the desired checkbox state.
+
+Use the current returned revision as the numeric `If-Match` header for changes
+to existing records, including template duplication. Deletion also requires
+`X-Confirm-Destructive-Action: true`. Trip creation accepts a client-generated
+UUID in `creationKey`. Reuse it for retries of the same creation. Successful
+trip responses include per-category and overall progress.
 
 ## Trip history and revisions
 

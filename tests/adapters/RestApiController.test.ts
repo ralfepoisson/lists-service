@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   RestApiController,
@@ -9,6 +9,7 @@ import type {
   RestAuthenticator,
   RestPrincipal
 } from '../../src/adapters/rest/RestBearerAuthenticator.js';
+import { PostgresPackingRepository } from '../../src/adapters/postgres/PostgresPackingRepository.js';
 import { ShoppingListService } from '../../src/application/ShoppingListService.js';
 import { LoopService } from '../../src/application/LoopService.js';
 import { TaskListService } from '../../src/application/TaskListService.js';
@@ -87,44 +88,52 @@ class RestControllerFixture {
   readonly tagService = new TagService(new InMemoryTagRepository());
   readonly requestedTenantIds: string[] = [];
   heartbeatHealthy = true;
-  readonly controller = new RestApiController(
-    new FixtureAuthenticator(),
-    {
-      connectionStatus: async (accountId): Promise<TodoistConnectionStatus> => ({
-        status: ['account-123', 'account-456'].includes(accountId) ? 'connected' : 'not_connected',
-        canManageConnection: false
-      }),
-      forTenant: async (accountId): Promise<TaskListService> => {
-        this.requestedTenantIds.push(accountId);
-        return this.taskListService;
-      },
-      shoppingForTenant: async (
-        accountId
-      ): Promise<{
-        readonly shoppingList: ShoppingListService;
-        readonly printService: ShoppingListPrintService;
-      }> => {
-        this.requestedTenantIds.push(accountId);
-        const shoppingList = new ShoppingListService(
-          accountId === 'account-456' ? this.otherRepository : this.repository
-        );
-        return {
-          shoppingList,
-          printService: new ShoppingListPrintService(
+  readonly controller = this.createController();
+
+  createController(packing?: PostgresPackingRepository): RestApiController {
+    return new RestApiController(
+      new FixtureAuthenticator(),
+      {
+        connectionStatus: async (accountId): Promise<TodoistConnectionStatus> => ({
+          status: ['account-123', 'account-456'].includes(accountId)
+            ? 'connected'
+            : 'not_connected',
+          canManageConnection: false
+        }),
+        forTenant: async (accountId): Promise<TaskListService> => {
+          this.requestedTenantIds.push(accountId);
+          return this.taskListService;
+        },
+        shoppingForTenant: async (
+          accountId
+        ): Promise<{
+          readonly shoppingList: ShoppingListService;
+          readonly printService: ShoppingListPrintService;
+        }> => {
+          this.requestedTenantIds.push(accountId);
+          const shoppingList = new ShoppingListService(
+            accountId === 'account-456' ? this.otherRepository : this.repository
+          );
+          return {
             shoppingList,
-            new PdfKitShoppingListRenderer(),
-            () => new Date('2026-08-17T08:30:00.000Z')
-          )
-        };
-      }
-    },
-    this.loopService,
-    this.tagService,
-    async () => {
-      this.requestedTenantIds.push('account-123');
-      return this.heartbeatHealthy && (await new ShoppingListService(this.repository).isReady());
-    }
-  );
+            printService: new ShoppingListPrintService(
+              shoppingList,
+              new PdfKitShoppingListRenderer(),
+              () => new Date('2026-08-17T08:30:00.000Z')
+            )
+          };
+        }
+      },
+      this.loopService,
+      this.tagService,
+      async () => {
+        this.requestedTenantIds.push('account-123');
+        return this.heartbeatHealthy && (await new ShoppingListService(this.repository).isReady());
+      },
+      undefined,
+      packing
+    );
+  }
 
   request(overrides: Partial<RestRequest>): RestRequest {
     return {
@@ -139,6 +148,51 @@ class RestControllerFixture {
 }
 
 describe('RestApiController', () => {
+  it('limits Packing Lists to the signed-in account and validates writes before storage', async () => {
+    const fixture = new RestControllerFixture();
+    const repository = new PostgresPackingRepository('postgresql://unused');
+    const list = vi.spyOn(repository, 'listTemplates').mockResolvedValue([]);
+    const controller = fixture.createController(repository);
+    const path = '/v1/packing/templates';
+    const headers = { authorization: 'Bearer life2-tenant' };
+    const response = await controller.handle(
+      fixture.request({ path, headers, query: { accountId: 'account-456' } })
+    );
+    expect(response.statusCode).toBe(200);
+    expect(list).toHaveBeenCalledExactlyOnceWith('account-123');
+    expect(
+      (
+        await controller.handle(
+          fixture.request({ path, headers: { authorization: 'Bearer rest-secret' } })
+        )
+      ).statusCode
+    ).toBe(403);
+    expect(
+      (
+        await controller.handle(
+          fixture.request({
+            method: 'POST',
+            path,
+            headers,
+            body: JSON.stringify({ accountId: 'account-456', name: 'Template', categories: [] })
+          })
+        )
+      ).statusCode
+    ).toBe(400);
+    expect(
+      (
+        await controller.handle(
+          fixture.request({
+            method: 'DELETE',
+            path: path + '/00000000-0000-4000-8000-000000000001',
+            headers: { ...headers, 'if-match': '1' }
+          })
+        )
+      ).statusCode
+    ).toBe(400);
+    await repository.close();
+  });
+
   it('permits the application browser preflight without bypassing bearer authentication', async () => {
     const fixture = new RestControllerFixture();
     const origin = 'https://app.life-sqrd.com';

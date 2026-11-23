@@ -9,6 +9,11 @@ import { RestApplicationComposition } from '../bootstrap/ApplicationComposition.
 
 export function safeRestOperation(method: string, path: string): string {
   const templates = [
+    [
+      /^\/v1\/packing\/(templates|trips)\/[^/]+\/(duplicate|check-state)$/u,
+      '/v1/packing/$1/:id/$2'
+    ],
+    [/^\/v1\/packing\/(templates|trips)\/[^/]+$/u, '/v1/packing/$1/:id'],
     [/^\/v1\/items\/[^/]+\/(complete|reopen)$/u, '/v1/items/:itemId/$1'],
     [/^\/v1\/items\/[^/]+$/u, '/v1/items/:itemId'],
     [/^\/v1\/task-lists\/[^/]+\/tasks\/order$/u, '/v1/task-lists/:listId/tasks/order'],

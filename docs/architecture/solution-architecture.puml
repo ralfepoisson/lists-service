@@ -250,6 +250,7 @@ The same image keeps archive reads available in rollback mode.
 end note
 note "Provider retention blocks individual and bulk deletes and compound project retirement before Todoist mutation.\nShopping REST and Alexa block before default project resolution.\nExisting completion and reopen still go through their normal provider paths." as ProviderRetention
 ProviderRetention .. TodoistClient
+RestAdapter ..> PackingRepositoryPort
 PackingRepositoryAdapter ..|> PackingRepositoryPort
 PackingRepositoryAdapter ..> PackingTrip : snapshot
 PackingRepositoryAdapter --> LoopDatabase : packing tables

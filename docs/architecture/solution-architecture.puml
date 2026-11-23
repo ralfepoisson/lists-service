@@ -66,6 +66,7 @@ cloud "AWS" {
 
   package "Shared domain package" as Domain {
     component "ShoppingListItem" as Item
+    component "PackingTrip\nTemplate snapshot + check state (domain only)" as PackingTrip
     component "ItemContent value object" as Content
     component "Deterministic item matcher" as Matcher
     component "Domain error types" as DomainErrors

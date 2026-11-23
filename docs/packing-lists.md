@@ -1,0 +1,37 @@
+# Packing Lists
+
+Packing Lists is a new Lists-owned workflow alongside the existing Shopping,
+Task Lists and Loops areas. The current domain checkpoint can build an
+independent named trip from a template version, set a specific item state, and
+calculate category and overall counts. It has no database, REST route or UI yet.
+
+## Planned persistence and API contract
+
+- Store named templates and named trip instances in the existing Lists
+  PostgreSQL service, scoped by the verified Life² account. Copy category and
+  item data at trip creation and retain source template identity, version and
+  display name. Template deletion must preserve existing trip records.
+- Implement owner-scoped create, list, open, edit and recoverable delete for
+  templates and trips. Support template duplication, optional trip dates and
+  ordered editable categories and items. Make those actions reachable from
+  the relevant screen.
+- Keep writes within the aggregate transaction. Use explicit desired item
+  state, a stable creation idempotency key and version checks for edits and
+  ordering. An exact retry is safe. A stale conflicting write returns a
+  recoverable conflict and the client retains its edit draft.
+- Item and category identities are scoped to their containing record. Ordering
+  is explicit and deterministic. Zero-item progress is 0 of 0. Optional items
+  count when present. Trip-specific additions live only in that trip.
+- Import the current Notion source once per explicitly selected owner using a
+  stable source key. Preserve its ordered categories, exact wording and source
+  provenance. Keep the owner-specific payload out of the source tree. No
+  ongoing Notion connection is needed by the feature.
+- Use Life² Webapp's existing authenticated Lists integration. Give packing
+  trips and template management distinct views. Creation and confirmed
+  deletion use the established modal and notification pattern. Verify keyboard
+  access, focus restoration, persistence and history in a signed-in mobile-size
+  browser.
+
+Update the physical/logical ERD and API specification with the persistence
+migration. Continue to verify that existing Lists API behavior and the
+Todoist-owned workflows retain their contracts.

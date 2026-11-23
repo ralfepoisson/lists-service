@@ -4,10 +4,13 @@ import { Pool, type PoolClient } from 'pg';
 import type {
   CreatePackingTrip,
   PackingRepository,
-  PackingTemplateDraft,
   PackingTemplateImport,
   SavedPackingTrip
 } from '../../application/ports/PackingRepository.js';
+import {
+  parsePackingTemplate,
+  type PackingTemplateDraft
+} from '../../domain/PackingTemplateInput.js';
 import { PackingTrip, type PackingTemplateSnapshot } from '../../domain/PackingTrip.js';
 import {
   PackingCreationConflictError,
@@ -95,18 +98,13 @@ export class PostgresPackingRepository implements PackingRepository {
     expectedRevision: number,
     input: PackingTemplateDraft
   ): Promise<PackingTemplateSnapshot> {
+    const template = parsePackingTemplate(input);
     const { rows } = await this.pool.query<PackingTemplateSnapshot>(
       `UPDATE packing_templates
        SET name = $4, categories = $5::jsonb, revision = revision + 1, updated_at = now()
        WHERE account_id = $1 AND id = $2 AND revision = $3 AND deleted_at IS NULL
        RETURNING ${TEMPLATE_COLUMNS}`,
-      [
-        accountId,
-        id,
-        expectedRevision,
-        this.templateName(input.name),
-        JSON.stringify(input.categories)
-      ]
+      [accountId, id, expectedRevision, template.name, JSON.stringify(template.categories)]
     );
     return rows[0] ?? this.templateUpdateFailure(accountId, id);
   }
@@ -145,18 +143,13 @@ export class PostgresPackingRepository implements PackingRepository {
     sourceKey: string | null,
     input: PackingTemplateDraft
   ): Promise<PackingTemplateSnapshot | undefined> {
+    const template = parsePackingTemplate(input);
     const { rows } = await this.pool.query<PackingTemplateSnapshot>(
       `INSERT INTO packing_templates (account_id, id, name, categories, source_key)
        VALUES ($1, $2, $3, $4::jsonb, $5)
        ON CONFLICT (account_id, source_key) DO NOTHING
        RETURNING ${TEMPLATE_COLUMNS}`,
-      [
-        accountId,
-        randomUUID(),
-        this.templateName(input.name),
-        JSON.stringify(input.categories),
-        sourceKey
-      ]
+      [accountId, randomUUID(), template.name, JSON.stringify(template.categories), sourceKey]
     );
     return rows[0];
   }

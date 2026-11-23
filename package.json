@@ -17,6 +17,7 @@
     "build": "node scripts/build.mjs",
     "verify:build": "node scripts/verify-build-artifacts.mjs",
     "dev:rest": "tsx src/entrypoints/local-rest.ts",
+    "import:packing-template": "tsx src/entrypoints/import-packing-template.ts",
     "migrate": "tsx src/entrypoints/migrate.ts",
     "invoke:alexa": "tsx src/entrypoints/local-alexa.ts",
     "resolve:project": "tsx src/entrypoints/resolve-project.ts",

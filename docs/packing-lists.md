@@ -7,8 +7,9 @@ calculate category and overall counts. Migration 008 adds the Lists-owned
 schema. The PostgreSQL adapter creates and reads trips within an account and
 supports owner-scoped template creation, listing, opening, duplication, editing
 and retirement. Template edits use revision checks. Import replay keeps the
-owner's later edits and respects retirement. The private Notion seed entry
-point, trip editing and history, REST, and Webapp wiring remain pending.
+owner's later edits and respects retirement. The offline importer takes a
+private Notion capture and requires an explicit owner and capture SHA-256. Trip
+editing and history, REST, and Webapp wiring remain pending.
 
 ## Persistence and planned API contract
 
@@ -43,3 +44,19 @@ request hash and key. Before exposing the API, validate the ordered snapshot
 shape and derive the owner from a verified Life² session at the adapter.
 Update the API specification with the REST wiring. Continue to verify that existing Lists API behavior and the
 Todoist-owned workflows retain their contracts.
+
+## One-time private import
+
+After applying the Lists schema to the intended database, configure
+`DATABASE_URL` using the established local secret handling, then run:
+
+```sh
+npm run --silent import:packing-template -- ACCOUNT_ID /absolute/private/capture.json SHA256
+```
+
+Use the account ID from the intended Life² account and the expected SHA-256
+from the verified capture receipt. The normalized Notion page ID identifies
+the source for that account. The command verifies bytes before importing and
+returns the resulting template ID, revision and import disposition. Retain the
+private capture and receipt for provenance. A retry preserves the current
+template, including edits and retirement.

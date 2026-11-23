@@ -1,3 +1,4 @@
+import type { PackingTemplateDraft } from '../../domain/PackingTemplateInput.js';
 import type { PackingTemplateSnapshot, PackingTrip } from '../../domain/PackingTrip.js';
 
 export interface CreatePackingTrip {
@@ -18,8 +19,6 @@ export interface SavedPackingTrip {
   readonly endsOn: string | null;
   readonly deletedAt: Date | null;
 }
-
-export type PackingTemplateDraft = Pick<PackingTemplateSnapshot, 'name' | 'categories'>;
 
 export interface PackingTemplateImport {
   readonly template: PackingTemplateSnapshot;

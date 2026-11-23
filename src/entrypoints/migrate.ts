@@ -20,7 +20,8 @@ async function main(): Promise<void> {
     '006_todoist_connections.sql',
     '007_loop_mutation_versions.sql',
     '008_loop_reference_retention.sql',
-    '009_tag_assignment_retention.sql'
+    '009_tag_assignment_retention.sql',
+    '010_packing_lists.sql'
   ];
   const client = new Client({ connectionString: databaseUrl });
 

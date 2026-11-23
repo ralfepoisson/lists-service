@@ -3,9 +3,9 @@
 Packing Lists is a new Lists-owned workflow alongside the existing Shopping,
 Task Lists and Loops areas. The current domain checkpoint can build an
 independent named trip from a template version, set a specific item state, and
-calculate category and overall counts. It has no database, REST route or UI yet.
+calculate category and overall counts. Migration 008 adds the Lists-owned schema. Repository, REST and UI wiring remain pending.
 
-## Planned persistence and API contract
+## Persistence and planned API contract
 
 - Store named templates and named trip instances in the existing Lists
   PostgreSQL service, scoped by the verified Life² account. Copy category and
@@ -32,6 +32,9 @@ calculate category and overall counts. It has no database, REST route or UI yet.
   access, focus restoration, persistence and history in a signed-in mobile-size
   browser.
 
-Update the physical/logical ERD and API specification with the persistence
-migration. Continue to verify that existing Lists API behavior and the
+The logical ERD records the schema and the same-account template foreign key.
+The schema stores optional dates, row revisions, tombstones and the trip creation
+request hash and key. Before exposing the API, validate the ordered snapshot
+shape and derive the owner from a verified Life² session at the adapter.
+Update the API specification with the REST wiring. Continue to verify that existing Lists API behavior and the
 Todoist-owned workflows retain their contracts.

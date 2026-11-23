@@ -267,4 +267,33 @@ No schema change: an exact disposable closed Loop may qualify the explicitly
 selected Calendar acceptance profile. Complete provenance/row equality and
 zero related records gate exact cleanup; no customer namespace is adopted.
 end note
+
+entity "Packing template" as PackingTemplate {
+  * account_id : verified account <<PK>>
+  * id : UUID <<PK>>
+  --
+  name : nonblank string
+  revision : positive integer
+  categories : ordered JSONB array
+  source_key : owner-scoped import key (nullable)
+  deleted_at : retained tombstone (nullable)
+}
+entity "Packing trip" as PackingTrip {
+  * account_id : verified account <<PK>>
+  * id : UUID <<PK>>
+  --
+  name : nonblank string
+  revision : positive integer
+  template_id : same-owner template UUID
+  template_name : captured display name
+  template_revision : captured version
+  categories : independent snapshot and check states
+  starts_on / ends_on : date (nullable)
+  creation_key : owner-scoped UUID
+  creation_request_sha256 : immutable retry binding
+  deleted_at : retained tombstone (nullable)
+}
+PackingTemplate ||--o{ PackingTrip : same account; restrict hard delete
+Migration ..> PackingTemplate : 008 additive
+Migration ..> PackingTrip : 008 additive
 @enduml

@@ -60,6 +60,7 @@ cloud "AWS" {
     component "TagService\ntenant catalogue, assignments + exploration" as TagUseCase
     interface "ShoppingListRepository +\nTaskListRepository" as RepositoryPort
     interface "LoopRepository" as LoopRepositoryPort
+    interface "PackingRepository\nScoped trip create/read" as PackingRepositoryPort
     interface "TagRepository" as TagRepositoryPort
     interface "ShoppingListPdfRenderer" as PdfPort
   }
@@ -83,6 +84,7 @@ cloud "AWS" {
     component "PdfKitShoppingListRenderer\nA4 attachment" as PdfRenderer
     database "Lists PostgreSQL\nLoop rows + profile comments + record references" as LoopDatabase
     component "PostgresTagRepository\nnormalized names + provider identities" as TagRepositoryAdapter
+    component "PostgresPackingRepository\nAtomic snapshot + replay" as PackingRepositoryAdapter
   }
 
   database "Secrets Manager or\nencrypted SSM" as SecretStore
@@ -248,4 +250,7 @@ The same image keeps archive reads available in rollback mode.
 end note
 note "Provider retention blocks individual and bulk deletes and compound project retirement before Todoist mutation.\nShopping REST and Alexa block before default project resolution.\nExisting completion and reopen still go through their normal provider paths." as ProviderRetention
 ProviderRetention .. TodoistClient
+PackingRepositoryAdapter ..|> PackingRepositoryPort
+PackingRepositoryAdapter ..> PackingTrip : snapshot
+PackingRepositoryAdapter --> LoopDatabase : packing tables
 @enduml

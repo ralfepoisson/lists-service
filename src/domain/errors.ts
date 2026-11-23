@@ -8,6 +8,8 @@ export type ApplicationErrorCode =
   | 'LOOP_CLOSED'
   | 'LOOP_VERSION_CONFLICT'
   | 'TAG_ASSIGNMENT_CONFLICT'
+  | 'PACKING_TEMPLATE_NOT_FOUND'
+  | 'PACKING_CREATION_CONFLICT'
   | 'TASK_LIST_NOT_FOUND'
   | 'TASK_NOT_FOUND'
   | 'TODOIST_NOT_CONNECTED'
@@ -138,5 +140,21 @@ export class UpstreamError extends ApplicationError {
     readonly upstreamStatus?: number
   ) {
     super(code, message, code === 'UPSTREAM_RATE_LIMITED' ? 503 : 502);
+  }
+}
+
+export class PackingTemplateUnavailableError extends ApplicationError {
+  constructor() {
+    super('PACKING_TEMPLATE_NOT_FOUND', 'The requested packing template was not found.', 404);
+  }
+}
+
+export class PackingCreationConflictError extends ApplicationError {
+  constructor() {
+    super(
+      'PACKING_CREATION_CONFLICT',
+      'This creation key is bound to another packing trip request.',
+      409
+    );
   }
 }

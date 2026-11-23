@@ -10,6 +10,7 @@ export type ApplicationErrorCode =
   | 'TAG_ASSIGNMENT_CONFLICT'
   | 'PACKING_TEMPLATE_NOT_FOUND'
   | 'PACKING_CREATION_CONFLICT'
+  | 'PACKING_REVISION_CONFLICT'
   | 'TASK_LIST_NOT_FOUND'
   | 'TASK_NOT_FOUND'
   | 'TODOIST_NOT_CONNECTED'
@@ -154,6 +155,16 @@ export class PackingCreationConflictError extends ApplicationError {
     super(
       'PACKING_CREATION_CONFLICT',
       'This creation key is bound to another packing trip request.',
+      409
+    );
+  }
+}
+
+export class PackingRevisionConflictError extends ApplicationError {
+  constructor() {
+    super(
+      'PACKING_REVISION_CONFLICT',
+      'The packing list changed. Reload it before applying your edit.',
       409
     );
   }

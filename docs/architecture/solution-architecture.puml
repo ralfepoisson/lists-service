@@ -60,7 +60,7 @@ cloud "AWS" {
     component "TagService\ntenant catalogue, assignments + exploration" as TagUseCase
     interface "ShoppingListRepository +\nTaskListRepository" as RepositoryPort
     interface "LoopRepository" as LoopRepositoryPort
-    interface "PackingRepository\nScoped trip create/read" as PackingRepositoryPort
+    interface "PackingRepository\nScoped templates + trip create/read" as PackingRepositoryPort
     interface "TagRepository" as TagRepositoryPort
     interface "ShoppingListPdfRenderer" as PdfPort
   }

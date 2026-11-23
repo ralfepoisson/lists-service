@@ -4,14 +4,19 @@ import { Pool, type PoolClient } from 'pg';
 import type {
   CreatePackingTrip,
   PackingRepository,
+  PackingTemplateDraft,
+  PackingTemplateImport,
   SavedPackingTrip
 } from '../../application/ports/PackingRepository.js';
 import { PackingTrip, type PackingTemplateSnapshot } from '../../domain/PackingTrip.js';
 import {
   PackingCreationConflictError,
-  PackingTemplateUnavailableError
+  PackingRevisionConflictError,
+  PackingTemplateUnavailableError,
+  ValidationError
 } from '../../domain/errors.js';
 
+const TEMPLATE_COLUMNS = 'id, name, revision, categories';
 const TRIP_COLUMNS =
   'id, name, revision, template_id, template_revision, template_name, categories, ' +
   'starts_on::text AS starts_on, ends_on::text AS ends_on, creation_request_sha256, deleted_at';
@@ -39,6 +44,133 @@ export class PostgresPackingRepository implements PackingRepository {
 
   async close(): Promise<void> {
     await this.pool.end();
+  }
+
+  async listTemplates(accountId: string): Promise<readonly PackingTemplateSnapshot[]> {
+    const { rows } = await this.pool.query<PackingTemplateSnapshot>(
+      `SELECT ${TEMPLATE_COLUMNS} FROM packing_templates
+       WHERE account_id = $1 AND deleted_at IS NULL ORDER BY lower(name), id`,
+      [accountId]
+    );
+    return rows;
+  }
+
+  async findTemplate(accountId: string, id: string): Promise<PackingTemplateSnapshot | undefined> {
+    const { rows } = await this.pool.query<PackingTemplateSnapshot>(
+      `SELECT ${TEMPLATE_COLUMNS} FROM packing_templates
+       WHERE account_id = $1 AND id = $2 AND deleted_at IS NULL`,
+      [accountId, id]
+    );
+    return rows[0];
+  }
+
+  async createTemplate(
+    accountId: string,
+    input: PackingTemplateDraft
+  ): Promise<PackingTemplateSnapshot> {
+    const template = await this.insertTemplate(accountId, null, input);
+    if (!template) throw new Error('Packing template creation receipt was not found');
+    return template;
+  }
+
+  async duplicateTemplate(
+    accountId: string,
+    id: string,
+    expectedRevision: number,
+    name: string
+  ): Promise<PackingTemplateSnapshot> {
+    const { rows } = await this.pool.query<PackingTemplateSnapshot>(
+      `INSERT INTO packing_templates (account_id, id, name, categories)
+       SELECT account_id, $4, $5, categories FROM packing_templates
+       WHERE account_id = $1 AND id = $2 AND revision = $3 AND deleted_at IS NULL
+       RETURNING ${TEMPLATE_COLUMNS}`,
+      [accountId, id, expectedRevision, randomUUID(), this.templateName(name)]
+    );
+    return rows[0] ?? this.templateUpdateFailure(accountId, id);
+  }
+
+  async updateTemplate(
+    accountId: string,
+    id: string,
+    expectedRevision: number,
+    input: PackingTemplateDraft
+  ): Promise<PackingTemplateSnapshot> {
+    const { rows } = await this.pool.query<PackingTemplateSnapshot>(
+      `UPDATE packing_templates
+       SET name = $4, categories = $5::jsonb, revision = revision + 1, updated_at = now()
+       WHERE account_id = $1 AND id = $2 AND revision = $3 AND deleted_at IS NULL
+       RETURNING ${TEMPLATE_COLUMNS}`,
+      [
+        accountId,
+        id,
+        expectedRevision,
+        this.templateName(input.name),
+        JSON.stringify(input.categories)
+      ]
+    );
+    return rows[0] ?? this.templateUpdateFailure(accountId, id);
+  }
+
+  async retireTemplate(accountId: string, id: string, expectedRevision: number): Promise<void> {
+    const result = await this.pool.query(
+      `UPDATE packing_templates
+       SET deleted_at = now(), updated_at = now(), revision = revision + 1
+       WHERE account_id = $1 AND id = $2 AND revision = $3 AND deleted_at IS NULL`,
+      [accountId, id, expectedRevision]
+    );
+    if (!result.rowCount) await this.templateUpdateFailure(accountId, id);
+  }
+
+  async importTemplate(
+    accountId: string,
+    sourceKey: string,
+    input: PackingTemplateDraft
+  ): Promise<PackingTemplateImport> {
+    const inserted = await this.insertTemplate(accountId, sourceKey, input);
+    if (inserted) return { template: inserted, created: true, retired: false };
+
+    // Include tombstones so a repeated import never restores a deleted default.
+    const { rows } = await this.pool.query<PackingTemplateSnapshot & { readonly retired: boolean }>(
+      `SELECT ${TEMPLATE_COLUMNS}, (deleted_at IS NOT NULL) AS retired
+       FROM packing_templates WHERE account_id = $1 AND source_key = $2`,
+      [accountId, sourceKey]
+    );
+    if (!rows[0]) throw new Error('Packing template import receipt was not found');
+    const { retired, ...template } = rows[0];
+    return { template, created: false, retired };
+  }
+
+  private async insertTemplate(
+    accountId: string,
+    sourceKey: string | null,
+    input: PackingTemplateDraft
+  ): Promise<PackingTemplateSnapshot | undefined> {
+    const { rows } = await this.pool.query<PackingTemplateSnapshot>(
+      `INSERT INTO packing_templates (account_id, id, name, categories, source_key)
+       VALUES ($1, $2, $3, $4::jsonb, $5)
+       ON CONFLICT (account_id, source_key) DO NOTHING
+       RETURNING ${TEMPLATE_COLUMNS}`,
+      [
+        accountId,
+        randomUUID(),
+        this.templateName(input.name),
+        JSON.stringify(input.categories),
+        sourceKey
+      ]
+    );
+    return rows[0];
+  }
+
+  private templateName(value: string): string {
+    const name = value.trim();
+    if (!name || name.length > 160)
+      throw new ValidationError('Packing template name must contain 1 to 160 characters.');
+    return name;
+  }
+
+  private async templateUpdateFailure(accountId: string, id: string): Promise<never> {
+    if (!(await this.findTemplate(accountId, id))) throw new PackingTemplateUnavailableError();
+    throw new PackingRevisionConflictError();
   }
 
   async findTrip(accountId: string, id: string): Promise<SavedPackingTrip | undefined> {

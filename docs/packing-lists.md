@@ -3,9 +3,12 @@
 Packing Lists is a new Lists-owned workflow alongside the existing Shopping,
 Task Lists and Loops areas. The current domain checkpoint can build an
 independent named trip from a template version, set a specific item state, and
-calculate category and overall counts. Migration 008 adds the Lists-owned schema. The PostgreSQL adapter can create and
-read a trip through an owner-scoped transaction. Template management, trip
-editing and history, import, REST and UI wiring remain pending.
+calculate category and overall counts. Migration 008 adds the Lists-owned
+schema. The PostgreSQL adapter creates and reads trips within an account and
+supports owner-scoped template creation, listing, opening, duplication, editing
+and retirement. Template edits use revision checks. Import replay keeps the
+owner's later edits and respects retirement. The private Notion seed entry
+point, trip editing and history, REST, and Webapp wiring remain pending.
 
 ## Persistence and planned API contract
 

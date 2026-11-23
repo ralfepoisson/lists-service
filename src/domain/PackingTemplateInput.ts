@@ -1,7 +1,14 @@
 import { ValidationError } from './errors.js';
-import type { PackingTemplateSnapshot } from './PackingTrip.js';
+import type { PackingTemplateSnapshot, PackingTrip } from './PackingTrip.js';
 
 export type PackingTemplateDraft = Pick<PackingTemplateSnapshot, 'name' | 'categories'>;
+
+export type PackingTripEdit = {
+  readonly name: string;
+  readonly categories: PackingTrip['categories'];
+  readonly startsOn?: string | null;
+  readonly endsOn?: string | null;
+};
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -34,31 +41,79 @@ function uniqueId(value: unknown, seen: Set<string>): string {
   return id;
 }
 
+function parseCategories<Item>(
+  value: unknown,
+  itemFields: (item: Record<string, unknown>, id: string, label: string, optional: boolean) => Item
+): readonly { readonly id: string; readonly name: string; readonly items: readonly Item[] }[] {
+  const categoryIds = new Set<string>();
+  return array(value).map((value) => {
+    const category = record(value);
+    const itemIds = new Set<string>();
+    return {
+      id: uniqueId(category['id'], categoryIds),
+      name: text(category['name'], 'category name', 160),
+      items: array(category['items']).map((value) => {
+        const item = record(value);
+        return itemFields(
+          item,
+          uniqueId(item['id'], itemIds),
+          text(item['label'], 'item label', 1000),
+          boolean(item['optional'], 'optional state')
+        );
+      })
+    };
+  });
+}
+
+function boolean(value: unknown, field: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new ValidationError(`Packing list ${field} must be a boolean.`);
+  }
+  return value;
+}
+
 export function parsePackingTemplate(value: unknown): PackingTemplateDraft {
   const input = record(value);
-  const categoryIds = new Set<string>();
   return {
     name: text(input['name'], 'template name', 160).trim(),
-    categories: array(input['categories']).map((value) => {
-      const category = record(value);
-      const itemIds = new Set<string>();
-      return {
-        id: uniqueId(category['id'], categoryIds),
-        name: text(category['name'], 'category name', 160),
-        items: array(category['items']).map((value) => {
-          const item = record(value);
-          const optional = item['optional'];
-          if (typeof optional !== 'boolean') {
-            throw new ValidationError('Packing list optional state must be a boolean.');
-          }
-          return {
-            id: uniqueId(item['id'], itemIds),
-            label: text(item['label'], 'item label', 1000),
-            optional
-          };
-        })
-      };
-    })
+    categories: parseCategories(input['categories'], (_item, id, label, optional) => ({
+      id,
+      label,
+      optional
+    }))
+  };
+}
+
+function tripDate(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (
+    typeof value === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    !value.startsWith('0000-')
+  ) {
+    const date = new Date(value);
+    if (!Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value) return value;
+  }
+  throw new ValidationError('Invalid packing trip date.');
+}
+
+export function parsePackingTripEdit(value: unknown): PackingTripEdit {
+  const input = record(value);
+  const startsOn = tripDate(input['startsOn']);
+  const endsOn = tripDate(input['endsOn']);
+  if (startsOn && endsOn && startsOn > endsOn) {
+    throw new ValidationError('Packing trip end date must follow its start date.');
+  }
+  return {
+    name: text(input['name'], 'trip name', 160).trim(),
+    startsOn,
+    endsOn,
+    categories: parseCategories(input['categories'], (item, id, label, optional) => ({
+      id,
+      label,
+      optional,
+      checked: boolean(item['checked'], 'checked state')
+    }))
   };
 }
 

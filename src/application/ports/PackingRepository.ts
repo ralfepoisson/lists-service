@@ -1,4 +1,4 @@
-import type { PackingTemplateDraft } from '../../domain/PackingTemplateInput.js';
+import type { PackingTemplateDraft, PackingTripEdit } from '../../domain/PackingTemplateInput.js';
 import type { PackingTemplateSnapshot, PackingTrip } from '../../domain/PackingTrip.js';
 
 export interface CreatePackingTrip {
@@ -50,5 +50,21 @@ export interface PackingRepository {
   ): Promise<PackingTemplateImport>;
 
   createTrip(accountId: string, input: CreatePackingTrip): Promise<SavedPackingTrip>;
+  listTrips(accountId: string): Promise<readonly SavedPackingTrip[]>;
+  updateTrip(
+    accountId: string,
+    id: string,
+    expectedRevision: number,
+    input: PackingTripEdit
+  ): Promise<SavedPackingTrip>;
+  setTripItemChecked(
+    accountId: string,
+    id: string,
+    expectedRevision: number,
+    categoryId: string,
+    itemId: string,
+    checked: boolean
+  ): Promise<SavedPackingTrip>;
+  retireTrip(accountId: string, id: string, expectedRevision: number): Promise<SavedPackingTrip>;
   findTrip(accountId: string, id: string): Promise<SavedPackingTrip | undefined>;
 }

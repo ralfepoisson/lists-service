@@ -60,7 +60,7 @@ cloud "AWS" {
     component "TagService\ntenant catalogue, assignments + exploration" as TagUseCase
     interface "ShoppingListRepository +\nTaskListRepository" as RepositoryPort
     interface "LoopRepository" as LoopRepositoryPort
-    interface "PackingRepository\nScoped templates + trip create/read" as PackingRepositoryPort
+    interface "PackingRepository\nScoped template and trip operations" as PackingRepositoryPort
     interface "TagRepository" as TagRepositoryPort
     interface "ShoppingListPdfRenderer" as PdfPort
   }
@@ -84,7 +84,7 @@ cloud "AWS" {
     component "PdfKitShoppingListRenderer\nA4 attachment" as PdfRenderer
     database "Lists PostgreSQL\nLoop rows + profile comments + record references" as LoopDatabase
     component "PostgresTagRepository\nnormalized names + provider identities" as TagRepositoryAdapter
-    component "PostgresPackingRepository\nAtomic snapshot + replay" as PackingRepositoryAdapter
+    component "PostgresPackingRepository\nAtomic snapshot, edits and replay" as PackingRepositoryAdapter
   }
 
   database "Secrets Manager or\nencrypted SSM" as SecretStore

@@ -8,8 +8,9 @@ schema. The PostgreSQL adapter creates and reads trips within an account and
 supports owner-scoped template creation, listing, opening, duplication, editing
 and retirement. Template edits use revision checks. Import replay keeps the
 owner's later edits and respects retirement. The offline importer takes a
-private Notion capture and requires an explicit owner and capture SHA-256. Trip
-editing and history, REST, and Webapp wiring remain pending.
+private Notion capture and requires an explicit owner and capture SHA-256. Trip edits,
+check-state updates, history and retirement run against PostgreSQL. REST and
+Webapp wiring remain pending.
 
 ## Persistence and planned API contract
 
@@ -44,6 +45,15 @@ request hash and key. Before exposing the API, validate the ordered snapshot
 shape and derive the owner from a verified Life² session at the adapter.
 Update the API specification with the REST wiring. Continue to verify that existing Lists API behavior and the
 Todoist-owned workflows retain their contracts.
+
+## Trip history and revisions
+
+Trip history includes every active trip in newest-created order, including
+completed and undated trips. A trip-level edit replaces the submitted ordered
+snapshot under its current revision. Setting an item to its current state
+returns the existing trip without incrementing its revision. A stale request
+that would change the current state returns a conflict. Retiring a trip keeps
+its tombstone and source link in storage while removing it from ordinary history.
 
 ## One-time private import
 

@@ -1,3 +1,5 @@
+import { PackingTripItemNotFoundError } from './errors.js';
+
 interface PackingItem {
   readonly id: string;
   readonly label: string;
@@ -52,11 +54,15 @@ export class PackingTrip {
     );
   }
 
+  static restore(trip: Pick<PackingTrip, 'id' | 'name' | 'template' | 'categories'>): PackingTrip {
+    return new PackingTrip(trip.id, trip.name, trip.template, trip.categories);
+  }
+
   withItemChecked(categoryId: string, itemId: string, checked: boolean): PackingTrip {
     const category = this.categories.find((entry) => entry.id === categoryId);
     const item = category?.items.find((entry) => entry.id === itemId);
     if (!category || !item) {
-      throw new Error('Packing trip item not found');
+      throw new PackingTripItemNotFoundError();
     }
     if (item.checked === checked) {
       return this;

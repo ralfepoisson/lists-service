@@ -9,13 +9,16 @@ import type {
 } from '../../application/ports/PackingRepository.js';
 import {
   parsePackingTemplate,
-  type PackingTemplateDraft
+  parsePackingTripEdit,
+  type PackingTemplateDraft,
+  type PackingTripEdit
 } from '../../domain/PackingTemplateInput.js';
 import { PackingTrip, type PackingTemplateSnapshot } from '../../domain/PackingTrip.js';
 import {
   PackingCreationConflictError,
   PackingRevisionConflictError,
   PackingTemplateUnavailableError,
+  PackingTripUnavailableError,
   ValidationError
 } from '../../domain/errors.js';
 
@@ -173,6 +176,114 @@ export class PostgresPackingRepository implements PackingRepository {
       [accountId, id]
     );
     return rows[0] && this.toSavedTrip(rows[0]);
+  }
+
+  async listTrips(accountId: string): Promise<readonly SavedPackingTrip[]> {
+    const { rows } = await this.pool.query<TripRow>(
+      `SELECT ${TRIP_COLUMNS} FROM packing_trips
+       WHERE account_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC, id`,
+      [accountId]
+    );
+    return rows.map((row) => this.toSavedTrip(row));
+  }
+
+  async updateTrip(
+    accountId: string,
+    id: string,
+    expectedRevision: number,
+    input: PackingTripEdit
+  ): Promise<SavedPackingTrip> {
+    const edit = parsePackingTripEdit(input);
+    return this.withTripForUpdate(accountId, id, async (client, current) => {
+      if (current.deletedAt) throw new PackingTripUnavailableError();
+      if (current.revision !== expectedRevision) throw new PackingRevisionConflictError();
+      return this.saveTripEdit(client, accountId, id, edit);
+    });
+  }
+
+  async setTripItemChecked(
+    accountId: string,
+    id: string,
+    expectedRevision: number,
+    categoryId: string,
+    itemId: string,
+    checked: boolean
+  ): Promise<SavedPackingTrip> {
+    return this.withTripForUpdate(accountId, id, async (client, current) => {
+      if (current.deletedAt) throw new PackingTripUnavailableError();
+      const trip = PackingTrip.restore(current);
+      const next = trip.withItemChecked(categoryId, itemId, checked);
+      if (next === trip) return current;
+      if (current.revision !== expectedRevision) throw new PackingRevisionConflictError();
+      return this.saveTripEdit(client, accountId, id, { ...current, categories: next.categories });
+    });
+  }
+
+  async retireTrip(
+    accountId: string,
+    id: string,
+    expectedRevision: number
+  ): Promise<SavedPackingTrip> {
+    return this.withTripForUpdate(accountId, id, async (client, current) => {
+      if (current.deletedAt) {
+        if (current.revision === expectedRevision + 1) return current;
+        throw new PackingTripUnavailableError();
+      }
+      if (current.revision !== expectedRevision) throw new PackingRevisionConflictError();
+      const { rows } = await client.query<TripRow>(
+        `UPDATE packing_trips SET deleted_at = now(), updated_at = now(), revision = revision + 1
+         WHERE account_id = $1 AND id = $2 RETURNING ${TRIP_COLUMNS}`,
+        [accountId, id]
+      );
+      return this.toSavedTrip(rows[0]!);
+    });
+  }
+
+  private async withTripForUpdate(
+    accountId: string,
+    id: string,
+    change: (client: PoolClient, current: SavedPackingTrip) => Promise<SavedPackingTrip>
+  ): Promise<SavedPackingTrip> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query<TripRow>(
+        `SELECT ${TRIP_COLUMNS} FROM packing_trips WHERE account_id = $1 AND id = $2 FOR UPDATE`,
+        [accountId, id]
+      );
+      if (!rows[0]) throw new PackingTripUnavailableError();
+      const trip = await change(client, this.toSavedTrip(rows[0]));
+      await client.query('COMMIT');
+      return trip;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  private async saveTripEdit(
+    client: PoolClient,
+    accountId: string,
+    id: string,
+    edit: PackingTripEdit
+  ): Promise<SavedPackingTrip> {
+    const { rows } = await client.query<TripRow>(
+      `UPDATE packing_trips SET
+         name = $3, categories = $4::jsonb, starts_on = $5, ends_on = $6,
+         revision = revision + 1, updated_at = now()
+       WHERE account_id = $1 AND id = $2 RETURNING ${TRIP_COLUMNS}`,
+      [
+        accountId,
+        id,
+        edit.name,
+        JSON.stringify(edit.categories),
+        edit.startsOn ?? null,
+        edit.endsOn ?? null
+      ]
+    );
+    return this.toSavedTrip(rows[0]!);
   }
 
   async createTrip(accountId: string, input: CreatePackingTrip): Promise<SavedPackingTrip> {

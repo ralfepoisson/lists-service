@@ -9,6 +9,8 @@ export type ApplicationErrorCode =
   | 'LOOP_VERSION_CONFLICT'
   | 'TAG_ASSIGNMENT_CONFLICT'
   | 'PACKING_TEMPLATE_NOT_FOUND'
+  | 'PACKING_TRIP_NOT_FOUND'
+  | 'PACKING_TRIP_ITEM_NOT_FOUND'
   | 'PACKING_CREATION_CONFLICT'
   | 'PACKING_REVISION_CONFLICT'
   | 'TASK_LIST_NOT_FOUND'
@@ -167,5 +169,17 @@ export class PackingRevisionConflictError extends ApplicationError {
       'The packing list changed. Reload it before applying your edit.',
       409
     );
+  }
+}
+
+export class PackingTripUnavailableError extends ApplicationError {
+  constructor() {
+    super('PACKING_TRIP_NOT_FOUND', 'The requested packing trip was not found.', 404);
+  }
+}
+
+export class PackingTripItemNotFoundError extends ApplicationError {
+  constructor() {
+    super('PACKING_TRIP_ITEM_NOT_FOUND', 'The requested packing trip item was not found.', 404);
   }
 }

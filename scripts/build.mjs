@@ -27,6 +27,7 @@ class LambdaBundleBuilder {
       entryPoints: {
         'local-rest': 'src/entrypoints/local-rest.ts',
         migrate: 'src/entrypoints/migrate.ts',
+        'import-packing-template': 'src/entrypoints/import-packing-template.ts',
         'seed-approved-open-loops': 'src/entrypoints/seed-approved-open-loops.ts'
       },
       bundle: true,

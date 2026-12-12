@@ -77,6 +77,14 @@ After applying the Lists schema to the intended database, configure
 npm run --silent import:packing-template -- ACCOUNT_ID /absolute/private/capture.json SHA256
 ```
 
+The production image also includes `/app/import-packing-template.cjs`. After
+the migration, run it as a one-off operator command with the protected database
+configuration and a private read-only capture file available in that process:
+
+```sh
+node /app/import-packing-template.cjs ACCOUNT_ID /absolute/private/capture.json SHA256
+```
+
 Use the account ID from the intended Life² account and the expected SHA-256
 from the verified capture receipt. The normalized Notion page ID identifies
 the source for that account. The command verifies bytes before importing and

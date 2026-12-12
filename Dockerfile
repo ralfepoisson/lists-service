@@ -30,6 +30,7 @@ ENV NODE_ENV=production LIFE2_RELEASE_REVISION=$LIFE2_RELEASE_REVISION
 WORKDIR /app
 COPY --from=build --chown=node:node /app/dist/local-rest.cjs ./local-rest.cjs
 COPY --from=build --chown=node:node /app/dist/migrate.cjs ./migrate.cjs
+COPY --from=build --chown=node:node /app/dist/import-packing-template.cjs ./import-packing-template.cjs
 COPY --from=build --chown=node:node /app/dist/migrations ./migrations
 COPY --from=build --chown=node:node /app/dist/data ./data
 USER node

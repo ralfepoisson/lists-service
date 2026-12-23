@@ -18,6 +18,8 @@ import {
 } from '../../application/ports/HouseholdUserResolver.js';
 import { AmbiguousItemError, ItemNotFoundError } from '../../domain/errors.js';
 
+type ShoppingListLoader = () => Promise<ShoppingListService>;
+
 abstract class AbstractAlexaHandler implements RequestHandler {
   abstract canHandle(handlerInput: HandlerInput): boolean;
   abstract handle(handlerInput: HandlerInput): Promise<Response> | Response;
@@ -59,7 +61,7 @@ class HelpHandler extends AbstractAlexaHandler {
   handle(handlerInput: HandlerInput): Response {
     return this.response(
       handlerInput,
-      'You can add an item, read your shopping list, remove an item, or mark an item as bought.',
+      'You can add an item, read your shopping list, or mark an item as bought.',
       false
     );
   }
@@ -83,7 +85,7 @@ class StopHandler extends AbstractAlexaHandler {
 abstract class ItemIntentHandler extends AbstractAlexaHandler {
   constructor(
     private readonly intentName: string,
-    protected readonly service: ShoppingListService,
+    protected readonly loadService: ShoppingListLoader,
     protected readonly userResolver: HouseholdUserResolver
   ) {
     super();
@@ -117,7 +119,7 @@ class AddItemHandler extends ItemIntentHandler {
     if (typeof itemOrResponse !== 'string') {
       return itemOrResponse;
     }
-    const result = await this.service.add(itemOrResponse);
+    const result = await (await this.loadService()).add(itemOrResponse);
     return this.response(
       handlerInput,
       result.alreadyExists
@@ -127,31 +129,20 @@ class AddItemHandler extends ItemIntentHandler {
   }
 }
 
-class RemoveItemHandler extends ItemIntentHandler {
-  async handle(handlerInput: HandlerInput): Promise<Response> {
-    const itemOrResponse = await this.resolveItem(handlerInput);
-    if (typeof itemOrResponse !== 'string') {
-      return itemOrResponse;
-    }
-    const item = await this.service.deleteByContent(itemOrResponse);
-    return this.response(handlerInput, `I removed ${item.content} from your shopping list.`);
-  }
-}
-
 class CompleteItemHandler extends ItemIntentHandler {
   async handle(handlerInput: HandlerInput): Promise<Response> {
     const itemOrResponse = await this.resolveItem(handlerInput);
     if (typeof itemOrResponse !== 'string') {
       return itemOrResponse;
     }
-    const item = await this.service.completeByContent(itemOrResponse);
+    const item = await (await this.loadService()).completeByContent(itemOrResponse);
     return this.response(handlerInput, `I marked ${item.content} as bought.`);
   }
 }
 
 class ListItemsHandler extends AbstractAlexaHandler {
   constructor(
-    private readonly service: ShoppingListService,
+    private readonly loadService: ShoppingListLoader,
     private readonly presenter: AlexaSpeechPresenter,
     private readonly userResolver: HouseholdUserResolver
   ) {
@@ -169,47 +160,32 @@ class ListItemsHandler extends AbstractAlexaHandler {
     await this.userResolver.resolve(handlerInput.requestEnvelope);
     return this.response(
       handlerInput,
-      this.presenter.presentList(await this.service.list('active'))
+      this.presenter.presentList(await (await this.loadService()).list('active'))
     );
   }
 }
 
-class ClearCompletedHandler extends AbstractAlexaHandler {
-  constructor(
-    private readonly service: ShoppingListService,
-    private readonly userResolver: HouseholdUserResolver
-  ) {
+class RetainedItemsHandler extends AbstractAlexaHandler {
+  constructor(private readonly userResolver: HouseholdUserResolver) {
     super();
   }
 
   canHandle(handlerInput: HandlerInput): boolean {
     return (
       getRequestType(handlerInput.requestEnvelope) === 'IntentRequest' &&
-      getIntentName(handlerInput.requestEnvelope) === 'ClearCompletedIntent'
+      ['RemoveItemIntent', 'ClearCompletedIntent'].includes(
+        getIntentName(handlerInput.requestEnvelope)
+      )
     );
   }
 
   async handle(handlerInput: HandlerInput): Promise<Response> {
     await this.userResolver.resolve(handlerInput.requestEnvelope);
-    const request = handlerInput.requestEnvelope.request;
-    if (request.type !== 'IntentRequest') {
-      throw new Error('Unexpected Alexa request type.');
-    }
-    if (request.intent.confirmationStatus === 'DENIED') {
-      return this.response(handlerInput, 'Okay, I will not clear completed items.');
-    }
-    if (request.intent.confirmationStatus !== 'CONFIRMED') {
-      return handlerInput.responseBuilder
-        .speak('This permanently deletes completed items. Should I continue?')
-        .addConfirmIntentDirective()
-        .withShouldEndSession(false)
-        .getResponse();
-    }
-    const deletedCount = await this.service.clearCompleted(true);
-    return this.response(
-      handlerInput,
-      `I cleared ${deletedCount} completed ${deletedCount === 1 ? 'item' : 'items'}.`
-    );
+    const speech =
+      getIntentName(handlerInput.requestEnvelope) === 'ClearCompletedIntent'
+        ? 'Completed shopping items are retained.'
+        : 'This shopping item is retained. You can mark it as bought.';
+    return this.response(handlerInput, speech);
   }
 }
 
@@ -239,7 +215,7 @@ class AlexaErrorHandler implements ErrorHandler {
 
 export class AlexaSkillFactory {
   constructor(
-    private readonly service: ShoppingListService,
+    private readonly loadService: ShoppingListLoader,
     private readonly presenter: AlexaSpeechPresenter,
     private readonly skillId: string,
     private readonly userResolver: HouseholdUserResolver = new FixedHouseholdUserResolver()
@@ -252,11 +228,10 @@ export class AlexaSkillFactory {
         new LaunchHandler(),
         new HelpHandler(),
         new StopHandler(),
-        new AddItemHandler('AddItemIntent', this.service, this.userResolver),
-        new ListItemsHandler(this.service, this.presenter, this.userResolver),
-        new RemoveItemHandler('RemoveItemIntent', this.service, this.userResolver),
-        new CompleteItemHandler('CompleteItemIntent', this.service, this.userResolver),
-        new ClearCompletedHandler(this.service, this.userResolver)
+        new AddItemHandler('AddItemIntent', this.loadService, this.userResolver),
+        new ListItemsHandler(this.loadService, this.presenter, this.userResolver),
+        new CompleteItemHandler('CompleteItemIntent', this.loadService, this.userResolver),
+        new RetainedItemsHandler(this.userResolver)
       )
       .addErrorHandlers(new AlexaErrorHandler())
       .create();

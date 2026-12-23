@@ -1,5 +1,3 @@
-import { randomUUID } from 'node:crypto';
-
 import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 
 import { AwsSecretsManagerSecretProvider } from '../adapters/secrets/AwsSecretsManagerSecretProvider.js';
@@ -7,9 +5,7 @@ import { FetchHttpTransport } from '../adapters/todoist/FetchHttpTransport.js';
 import { TimerSleeper } from '../adapters/todoist/ports/Sleeper.js';
 import { TodoistClient } from '../adapters/todoist/TodoistClient.js';
 import { TodoistShoppingListRepository } from '../adapters/todoist/TodoistShoppingListRepository.js';
-import { ShoppingListService } from '../application/ShoppingListService.js';
 import { ConfigurationError } from '../domain/errors.js';
-import type { ShoppingListItem } from '../domain/ShoppingListItem.js';
 
 class LiveTodoistSmokeTest {
   async run(environment: NodeJS.ProcessEnv): Promise<void> {
@@ -35,30 +31,9 @@ class LiveTodoistSmokeTest {
       projectId,
       1
     );
-    const service = new ShoppingListService(repository);
-    const uniqueContent = `life2 lists smoke ${randomUUID()}`;
-    let createdItem: ShoppingListItem | undefined;
-    try {
-      const created = await service.add(uniqueContent);
-      if (created.alreadyExists) {
-        throw new Error('The uniquely named live-smoke item already existed.');
-      }
-      createdItem = created.item;
-      const activeItems = await service.list('active');
-      if (!activeItems.some((item) => item.id === createdItem?.id)) {
-        throw new Error('The created live-smoke item was not retrieved.');
-      }
-      await service.completeById(createdItem.id);
-      const completedItems = await service.list('completed');
-      if (!completedItems.some((item) => item.id === createdItem?.id)) {
-        throw new Error('The completed live-smoke item was not retrieved.');
-      }
-    } finally {
-      if (createdItem !== undefined) {
-        await service.deleteById(createdItem.id);
-      }
-    }
-    process.stdout.write('Real Todoist create, retrieve, complete, and cleanup smoke passed.\n');
+    if (!(await repository.isReady()))
+      throw new Error('Configured Todoist shopping project did not pass read-only readiness.');
+    process.stdout.write('Real Todoist configured project read-only readiness passed.\n');
   }
 
   private requireValue(environment: NodeJS.ProcessEnv, name: string): string {

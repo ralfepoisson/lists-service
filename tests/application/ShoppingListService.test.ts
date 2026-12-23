@@ -72,14 +72,26 @@ describe('ShoppingListService', () => {
     expect(repository.deletedIds).toEqual([]);
   });
 
-  it('deletes all retrieved completed items after confirmation', async () => {
+  it('holds individual and bulk removals even after confirmation', async () => {
     const repository = new InMemoryShoppingListRepository([
       new ShoppingListItem('1', 'milk', true),
-      new ShoppingListItem('2', 'bread', true)
+      new ShoppingListItem('2', 'bread', false)
     ]);
     const service = new ShoppingListService(repository);
 
-    await expect(service.clearCompleted(true)).resolves.toBe(2);
-    expect(repository.deletedIds).toEqual(['1', '2']);
+    await expect(service.deleteById('2')).rejects.toMatchObject({
+      code: 'PROVIDER_RETENTION_REQUIRED',
+      httpStatus: 409
+    });
+    await expect(service.deleteByContent('bread')).rejects.toMatchObject({
+      code: 'PROVIDER_RETENTION_REQUIRED',
+      httpStatus: 409
+    });
+    await expect(service.clearCompleted(true)).rejects.toMatchObject({
+      code: 'PROVIDER_RETENTION_REQUIRED',
+      httpStatus: 409
+    });
+    expect(repository.deletedIds).toEqual([]);
+    await expect(repository.list('all')).resolves.toHaveLength(2);
   });
 });

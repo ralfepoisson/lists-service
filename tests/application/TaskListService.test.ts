@@ -11,9 +11,9 @@ import { TaskListTask } from '../../src/domain/TaskListTask.js';
 
 class InMemoryTaskListRepository implements TaskListRepository {
   readonly completedIds: string[] = [];
+  readonly deletedIds: string[] = [];
   readonly archivedIds: string[] = [];
   readonly reordered: Array<{ id: string; position: number }> = [];
-  failCompletionFor: string | undefined;
 
   constructor(
     readonly lists: TaskList[] = [new TaskList('list-1', 'Home')],
@@ -70,10 +70,11 @@ class InMemoryTaskListRepository implements TaskListRepository {
     return new TaskListTask(taskId, listId, content, false, 1);
   }
 
-  async deleteTask(): Promise<void> {}
+  async deleteTask(_listId: string, taskId: string): Promise<void> {
+    this.deletedIds.push(taskId);
+  }
 
   async completeTask(_listId: string, taskId: string): Promise<void> {
-    if (taskId === this.failCompletionFor) throw new Error('provider failure');
     this.completedIds.push(taskId);
   }
 
@@ -101,24 +102,23 @@ describe('TaskListService', () => {
     await expect(service.createTaskList('   ')).rejects.toBeInstanceOf(ValidationError);
   });
 
-  it('completes every remaining active task before archiving a deleted list', async () => {
+  it('holds individual delete and retirement before any project or task changes', async () => {
     const repository = new InMemoryTaskListRepository();
     const service = new TaskListService(repository);
 
-    await expect(service.deleteTaskList('list-1', true)).resolves.toEqual({ completedCount: 2 });
-    expect(repository.completedIds).toEqual(['task-1', 'task-2']);
-    expect(repository.archivedIds).toEqual(['list-1']);
-  });
-
-  it('requires confirmation and never archives after a task completion failure', async () => {
-    const repository = new InMemoryTaskListRepository();
-    const service = new TaskListService(repository);
-
+    await expect(service.deleteTask('list-1', 'task-1')).rejects.toMatchObject({
+      code: 'PROVIDER_RETENTION_REQUIRED',
+      httpStatus: 409
+    });
     await expect(service.deleteTaskList('list-1', false)).rejects.toBeInstanceOf(
       DestructiveActionNotConfirmedError
     );
-    repository.failCompletionFor = 'task-2';
-    await expect(service.deleteTaskList('list-1', true)).rejects.toThrow('provider failure');
+    await expect(service.deleteTaskList('list-1', true)).rejects.toMatchObject({
+      code: 'PROVIDER_RETENTION_REQUIRED',
+      httpStatus: 409
+    });
+    expect(repository.deletedIds).toEqual([]);
+    expect(repository.completedIds).toEqual([]);
     expect(repository.archivedIds).toEqual([]);
   });
 

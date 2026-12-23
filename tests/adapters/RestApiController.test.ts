@@ -789,13 +789,26 @@ describe('RestApiController', () => {
     await fixture.controller.handle(
       fixture.request({ path: '/v1/items/1/reopen', method: 'POST', headers })
     );
-    await fixture.controller.handle(
-      fixture.request({ path: '/v1/items/1', method: 'DELETE', headers })
-    );
-
+    const resolved = fixture.requestedTenantIds.length;
+    for (const [path, query] of [
+      ['/v1/items/1', {}],
+      ['/v1/items', { status: 'completed' }]
+    ] as const) {
+      const held = await fixture.controller.handle(
+        fixture.request({
+          path,
+          method: 'DELETE',
+          query,
+          headers: { ...headers, 'x-confirm-destructive-action': 'true' }
+        })
+      );
+      expect(held.statusCode).toBe(409);
+      expect(JSON.parse(held.body).error.code).toBe('PROVIDER_RETENTION_REQUIRED');
+    }
+    expect(fixture.requestedTenantIds).toHaveLength(resolved);
     expect(fixture.repository.completedIds).toEqual(['1']);
     expect(fixture.repository.reopenedIds).toEqual(['1']);
-    expect(fixture.repository.deletedIds).toEqual(['1']);
+    expect(fixture.repository.deletedIds).toEqual([]);
   });
 
   it('updates an active shopping item through the verified tenant service', async () => {
@@ -1042,7 +1055,7 @@ describe('RestApiController', () => {
         headers
       })
     );
-    await fixture.controller.handle(
+    const held = await fixture.controller.handle(
       fixture.request({
         path: '/v1/task-lists/list-1/tasks/task-2',
         method: 'DELETE',
@@ -1056,7 +1069,9 @@ describe('RestApiController', () => {
     expect(created.statusCode).toBe(201);
     expect(JSON.parse(updated.body).data).toMatchObject({ content: 'Oat milk', position: 1 });
     expect(fixture.taskListRepository.completedIds).toContain('task-1');
-    expect(fixture.taskListRepository.deletedIds).toEqual(['task-2']);
+    expect(held.statusCode).toBe(409);
+    expect(JSON.parse(held.body).error.code).toBe('PROVIDER_RETENTION_REQUIRED');
+    expect(fixture.taskListRepository.deletedIds).toEqual([]);
     expect(JSON.parse(listed.body).meta.count).toBe(3);
   });
 
@@ -1078,7 +1093,7 @@ describe('RestApiController', () => {
     ]);
   });
 
-  it('completes active tasks and archives a list only with destructive confirmation', async () => {
+  it('holds confirmed compound task-list retirement before completing or archiving', async () => {
     const fixture = new RestControllerFixture();
     const headers = { authorization: 'Bearer life2-tenant' };
 
@@ -1094,9 +1109,11 @@ describe('RestApiController', () => {
     );
 
     expect(rejected.statusCode).toBe(400);
-    expect(deleted.statusCode).toBe(200);
-    expect(JSON.parse(deleted.body).data).toEqual({ deleted: true, completedCount: 2 });
-    expect(fixture.taskListRepository.archivedIds).toEqual(['list-1']);
+    expect(deleted.statusCode).toBe(409);
+    expect(JSON.parse(deleted.body).error.code).toBe('PROVIDER_RETENTION_REQUIRED');
+    expect(fixture.taskListRepository.completedIds).toEqual([]);
+    expect(fixture.requestedTenantIds).toEqual([]);
+    expect(fixture.taskListRepository.archivedIds).toEqual([]);
   });
 
   it('serves authenticated readiness', async () => {

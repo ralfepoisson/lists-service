@@ -37,8 +37,7 @@ account at request time. The same object-oriented
 application layer powers:
 
 - an authenticated REST API for the Life2 webapp, mobile app, and personal automations; and
-- an `en-GB` Alexa custom skill for adding, reading, removing, completing, and
-  clearing shopping-list items.
+- an `en-GB` Alexa custom skill for adding, reading and completing shopping-list items.
 
 REST and Alexa entry points already emit JSON operational records with request
 id, channel, operation, status, and elapsed milliseconds. They do not log
@@ -183,10 +182,9 @@ falls back to another tenant's token.
 
 Authenticated `/v1/task-lists` operations enumerate the connected tenant's
 existing Todoist projects, create projects, and let callers list, add, edit,
-remove, complete, and reorder their tasks. Deleting a list requires explicit
-destructive confirmation, completes all remaining active tasks, and archives
-the project only after every completion succeeds. Todoist Inbox cannot be
-archived.
+complete and reorder their tasks. The REST retention hold covers task removal,
+clearing completed items and the compound project retirement action, including
+confirmed requests. Task IDs, task states and project state remain available.
 
 ## AWS secrets
 
@@ -287,9 +285,8 @@ beside `local-rest.cjs`; Terraform archives `rest-package/` so PDF generation
 does not depend on build-time `node_modules`. `npm run verify:build` fails if a
 required runtime asset is missing.
 
-An opt-in live Todoist acceptance command requires an explicit flag and a
-dedicated test project. It creates a uniquely named task, retrieves and
-completes it, verifies completed retrieval, and deletes it in `finally`:
+The opt-in live Todoist read-only readiness command requires an explicit flag
+and a dedicated test project:
 
 ```bash
 LIFE2_RUN_LIVE_TODOIST_SMOKE=1 \
@@ -410,9 +407,7 @@ Example utterances:
 ```text
 Alexa, ask Household List to add two bottles of sparkling water
 Alexa, ask Household List what is on my list
-Alexa, ask Household List to remove milk
 Alexa, ask Household List to mark milk as bought
-Alexa, ask Household List to clear completed items
 ```
 
 ## REST API
@@ -461,18 +456,12 @@ curl -X POST "$LISTS_URL/v1/items" \
   -H "Content-Type: application/json" \
   --data '{"content":"two bottles of sparkling water"}'
 
-curl -X DELETE "$LISTS_URL/v1/items/ITEM_ID" \
-  -H "Authorization: Bearer $LISTS_TOKEN"
-
 curl -X POST "$LISTS_URL/v1/items/ITEM_ID/complete" \
   -H "Authorization: Bearer $LISTS_TOKEN"
 
 curl -X POST "$LISTS_URL/v1/items/ITEM_ID/reopen" \
   -H "Authorization: Bearer $LISTS_TOKEN"
 
-curl -X DELETE "$LISTS_URL/v1/items?status=completed" \
-  -H "Authorization: Bearer $LISTS_TOKEN" \
-  -H "X-Confirm-Destructive-Action: true"
 ```
 
 The formal contract is [OpenAPI 3.1](openapi.yaml); narrative behavior and
@@ -503,7 +492,7 @@ status codes are in [the API guide](docs/api.md).
   traces are never returned.
 - Logs are structured JSON and contain correlation/operation/timing metadata,
   not tokens, full Alexa requests, or item content at normal log levels.
-- Bulk deletion needs an explicit REST header or Alexa confirmation status.
+- Individual removal, clearing completed items and compound project retirement retain the provider records and return a specific hold.
 - Neither Terraform nor repository files contain real secret values.
 
 ## Troubleshooting

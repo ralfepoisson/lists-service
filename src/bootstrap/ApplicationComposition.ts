@@ -71,10 +71,15 @@ export class AlexaApplicationComposition {
     environment: NodeJS.ProcessEnv = process.env
   ): Promise<AlexaApplicationComposition> {
     const dependencies = new CompositionDependencies(environment, 'alexa');
-    const service = await dependencies.createTenantShoppingService();
+    let service: Promise<ShoppingListService> | undefined;
+    const loadService = (): Promise<ShoppingListService> =>
+      (service ??= dependencies.createTenantShoppingService().catch((error: unknown) => {
+        service = undefined;
+        throw error;
+      }));
     return new AlexaApplicationComposition(
       new AlexaSkillFactory(
-        service,
+        loadService,
         new AlexaSpeechPresenter(),
         dependencies.config.requiredAlexaSkillId()
       ).create(),

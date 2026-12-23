@@ -249,22 +249,14 @@ paths:
       - $ref: '#/components/parameters/ListId'
     delete:
       operationId: deleteTaskList
-      summary: Complete remaining tasks and archive the task list
-      description: Closes every active task before archiving the backing Todoist section. The section is not archived if any close fails.
+      summary: Retain the task list and its active task states
       tags: [Task Lists]
       parameters:
         - $ref: '#/components/parameters/DestructiveConfirmation'
       responses:
-        '200':
-          description: Remaining tasks completed and list archived.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/DeleteTaskListResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/AuthenticationRequired' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '502': { $ref: '#/components/responses/UpstreamError' }
-        '503': { $ref: '#/components/responses/UpstreamError' }
+        '409': { $ref: '#/components/responses/ProviderRetentionRequired' }
   /v1/task-lists/{listId}/tasks:
     parameters:
       - $ref: '#/components/parameters/ListId'
@@ -395,18 +387,11 @@ paths:
         '503': { $ref: '#/components/responses/UpstreamError' }
     delete:
       operationId: deleteTaskListTask
-      summary: Permanently remove a task
+      summary: Retain the original provider task
       tags: [Task Lists]
       responses:
-        '200':
-          description: Task deleted.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/DeleteItemResponse' }
         '401': { $ref: '#/components/responses/AuthenticationRequired' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '502': { $ref: '#/components/responses/UpstreamError' }
-        '503': { $ref: '#/components/responses/UpstreamError' }
+        '409': { $ref: '#/components/responses/ProviderRetentionRequired' }
   /v1/task-lists/{listId}/tasks/{taskId}/complete:
     parameters:
       - $ref: '#/components/parameters/ListId'
@@ -950,7 +935,7 @@ paths:
           $ref: '#/components/responses/InternalError'
     delete:
       operationId: clearCompletedItems
-      summary: Permanently delete completed shopping-list items
+      summary: Retain completed Todoist shopping tasks
       tags: [Items]
       parameters:
         - name: status
@@ -961,22 +946,9 @@ paths:
             const: completed
         - $ref: '#/components/parameters/DestructiveConfirmation'
       responses:
-        '200':
-          description: Completed items were deleted.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ClearCompletedResponse'
-        '400':
-          $ref: '#/components/responses/ValidationError'
-        '401':
-          $ref: '#/components/responses/AuthenticationRequired'
-        '502':
-          $ref: '#/components/responses/UpstreamError'
-        '503':
-          $ref: '#/components/responses/UpstreamError'
-        '500':
-          $ref: '#/components/responses/InternalError'
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/AuthenticationRequired' }
+        '409': { $ref: '#/components/responses/ProviderRetentionRequired' }
   /v1/items.pdf:
     get:
       operationId: printActiveItems
@@ -1038,25 +1010,11 @@ paths:
           $ref: '#/components/responses/InternalError'
     delete:
       operationId: deleteItem
-      summary: Permanently delete an item
+      summary: Retain the original Todoist shopping task
       tags: [Items]
       responses:
-        '200':
-          description: The item was deleted.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DeleteItemResponse'
-        '401':
-          $ref: '#/components/responses/AuthenticationRequired'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '502':
-          $ref: '#/components/responses/UpstreamError'
-        '503':
-          $ref: '#/components/responses/UpstreamError'
-        '500':
-          $ref: '#/components/responses/InternalError'
+        '401': { $ref: '#/components/responses/AuthenticationRequired' }
+        '409': { $ref: '#/components/responses/ProviderRetentionRequired' }
   /v1/items/{itemId}/complete:
     parameters:
       - $ref: '#/components/parameters/ItemId'
@@ -1187,6 +1145,11 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+    ProviderRetentionRequired:
+      description: Todoist retains the task identities and project state.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
     InternalError:
       description: The request could not be completed.
       content:
@@ -1610,8 +1573,6 @@ components:
           $ref: '#/components/schemas/ShoppingListItem'
         meta:
           $ref: '#/components/schemas/Meta'
-    ClearCompletedResponse:
-      $ref: '#/components/schemas/MutationCountResponse'
     MutationCountResponse:
       type: object
       additionalProperties: false
@@ -1627,8 +1588,6 @@ components:
               minimum: 0
         meta:
           $ref: '#/components/schemas/Meta'
-    DeleteItemResponse:
-      $ref: '#/components/schemas/DeleteFlagResponse'
     DeleteFlagResponse:
       type: object
       additionalProperties: false
@@ -1713,19 +1672,6 @@ components:
       required: [data, meta]
       properties:
         data: { $ref: '#/components/schemas/TaskListTask' }
-        meta: { $ref: '#/components/schemas/Meta' }
-    DeleteTaskListResponse:
-      type: object
-      additionalProperties: false
-      required: [data, meta]
-      properties:
-        data:
-          type: object
-          additionalProperties: false
-          required: [deleted, completedCount]
-          properties:
-            deleted: { type: boolean, const: true }
-            completedCount: { type: integer, minimum: 0 }
         meta: { $ref: '#/components/schemas/Meta' }
     ReorderTasksResponse:
       type: object

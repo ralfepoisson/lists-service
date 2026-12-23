@@ -11,6 +11,8 @@ import type { ItemStatus } from '../../application/ports/ShoppingListRepository.
 import type { TenantTaskListServiceProvider } from '../../application/ports/TenantTaskListServiceProvider.js';
 import {
   ApplicationError,
+  DestructiveActionNotConfirmedError,
+  ProviderRetentionRequiredError,
   AuthorizationForbiddenError,
   RouteNotFoundError,
   ValidationError
@@ -375,31 +377,24 @@ export class RestApiController {
       request.method === 'DELETE' &&
       request.query['status'] === 'completed'
     ) {
-      const tenant = this.requireTenantPrincipal(principal);
-      const { shoppingList } = await this.taskListServices.shoppingForTenant(tenant.accountId);
-      const isConfirmed =
-        request.headers['x-confirm-destructive-action']?.toLocaleLowerCase('en-GB') === 'true';
-      const deletedCount = await shoppingList.clearCompleted(isConfirmed);
-      return this.success(200, { deletedCount }, request.requestId);
+      this.requireTenantPrincipal(principal);
+      if (request.headers['x-confirm-destructive-action']?.toLocaleLowerCase('en-GB') !== 'true')
+        throw new DestructiveActionNotConfirmedError();
+      throw new ProviderRetentionRequiredError('Completed Todoist tasks are retained.');
     }
     if (request.path === '/v1/task-lists' || request.path.startsWith('/v1/task-lists/')) {
       const life2Principal = this.requireLife2Principal(principal);
-      return this.routeTaskLists(
-        request,
-        await this.taskListServices.forTenant(life2Principal.accountId)
-      );
+      return this.routeTaskLists(request, life2Principal.accountId);
     }
 
     const itemRoute = /^\/v1\/items\/([^/]+?)(?:\/(complete|reopen))?$/u.exec(request.path);
     if (itemRoute !== null) {
       const tenant = this.requireTenantPrincipal(principal);
-      const { shoppingList } = await this.taskListServices.shoppingForTenant(tenant.accountId);
       const itemId = decodeURIComponent(itemRoute[1] as string);
       const action = itemRoute[2];
-      if (request.method === 'DELETE' && action === undefined) {
-        await shoppingList.deleteById(itemId);
-        return this.success(200, { deleted: true }, request.requestId);
-      }
+      if (request.method === 'DELETE' && action === undefined)
+        throw new ProviderRetentionRequiredError();
+      const { shoppingList } = await this.taskListServices.shoppingForTenant(tenant.accountId);
       if (request.method === 'PATCH' && action === undefined) {
         const item = await shoppingList.updateById(itemId, this.parseAddBody(request.body));
         return this.success(200, item, request.requestId);
@@ -416,10 +411,19 @@ export class RestApiController {
     throw new RouteNotFoundError();
   }
 
-  private async routeTaskLists(
-    request: RestRequest,
-    taskListService: TaskListService
-  ): Promise<RestResponse> {
+  private async routeTaskLists(request: RestRequest, accountId: string): Promise<RestResponse> {
+    if (request.method === 'DELETE') {
+      if (/^\/v1\/task-lists\/[^/]+$/u.test(request.path)) {
+        if (request.headers['x-confirm-destructive-action']?.toLocaleLowerCase('en-GB') !== 'true')
+          throw new DestructiveActionNotConfirmedError();
+        throw new ProviderRetentionRequiredError(
+          'Retiring this Todoist project would change its active tasks. The project and tasks were retained.'
+        );
+      }
+      if (/^\/v1\/task-lists\/[^/]+\/tasks\/[^/]+$/u.test(request.path))
+        throw new ProviderRetentionRequiredError();
+    }
+    const taskListService = await this.taskListServices.forTenant(accountId);
     if (request.path === '/v1/task-lists' && request.method === 'GET') {
       const lists = await taskListService.listTaskLists();
       return this.success(200, lists, request.requestId, { count: lists.length });
@@ -429,19 +433,6 @@ export class RestApiController {
         this.parseSingleStringBody(request.body, 'name')
       );
       return this.success(201, list, request.requestId);
-    }
-
-    const listRoute = /^\/v1\/task-lists\/([^/]+)$/u.exec(request.path);
-    if (listRoute !== null && request.method === 'DELETE') {
-      const listId = decodeURIComponent(listRoute[1] as string);
-      const isConfirmed =
-        request.headers['x-confirm-destructive-action']?.toLocaleLowerCase('en-GB') === 'true';
-      const result = await taskListService.deleteTaskList(listId, isConfirmed);
-      return this.success(
-        200,
-        { deleted: true, completedCount: result.completedCount },
-        request.requestId
-      );
     }
 
     const tasksRoute = /^\/v1\/task-lists\/([^/]+)\/tasks$/u.exec(request.path);
@@ -498,10 +489,6 @@ export class RestApiController {
           this.parseSingleStringBody(request.body, 'content')
         );
         return this.success(200, task, request.requestId);
-      }
-      if (request.method === 'DELETE' && action === undefined) {
-        await taskListService.deleteTask(listId, taskId);
-        return this.success(200, { deleted: true }, request.requestId);
       }
       if (request.method === 'POST' && action === 'complete') {
         await taskListService.completeTask(listId, taskId);

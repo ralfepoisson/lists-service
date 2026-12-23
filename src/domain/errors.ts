@@ -12,6 +12,7 @@ export type ApplicationErrorCode =
   | 'TASK_NOT_FOUND'
   | 'TODOIST_NOT_CONNECTED'
   | 'AUTHORIZATION_FORBIDDEN'
+  | 'PROVIDER_RETENTION_REQUIRED'
   | 'RELATIONSHIP_WRITES_PAUSED'
   | 'ROUTE_NOT_FOUND'
   | 'UPSTREAM_AUTHENTICATION_FAILED'
@@ -109,6 +110,12 @@ export class DestructiveActionNotConfirmedError extends ApplicationError {
 export class ConfigurationError extends ApplicationError {
   constructor(message: string) {
     super('CONFIGURATION_ERROR', message, 500);
+  }
+}
+
+export class ProviderRetentionRequiredError extends ApplicationError {
+  constructor(message = 'Todoist task deletion cannot be recovered. The task was retained.') {
+    super('PROVIDER_RETENTION_REQUIRED', message, 409);
   }
 }
 

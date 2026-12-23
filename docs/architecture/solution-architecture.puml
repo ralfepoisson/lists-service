@@ -240,9 +240,11 @@ Release-only explicit Calendar profile: genuine own Auth + disposable
 foreign DB namespace sentinel; no Auth impersonation/provider/customer row.
 Default two-genuine-tenant gate retained; narrower evidence labelled explicitly.
 end note
-note "0.13 relationship release admission uses the exact 0.12.2 digest and ledger.
-
+note as ListsRetentionRehearsal
+0.13 relationship admission uses the exact 0.12.2 digest and ledger.
 The successor applies migrations twice on a disposable restore.
-
-The same successor image keeps archive reads available in rollback mode." as ListsRetentionRehearsal
+The same image keeps archive reads available in rollback mode.
+end note
+note "Provider retention blocks individual and bulk deletes and compound project retirement before Todoist mutation.\nShopping REST and Alexa block before default project resolution.\nExisting completion and reopen still go through their normal provider paths." as ProviderRetention
+ProviderRetention .. TodoistClient
 @enduml

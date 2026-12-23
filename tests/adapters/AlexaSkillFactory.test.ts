@@ -10,11 +10,15 @@ import { InMemoryShoppingListRepository } from '../support/InMemoryShoppingListR
 class AlexaSkillFixture {
   readonly repository: InMemoryShoppingListRepository;
   readonly skill;
+  initialized = 0;
 
   constructor(items: ShoppingListItem[] = []) {
     this.repository = new InMemoryShoppingListRepository(items);
     this.skill = new AlexaSkillFactory(
-      new ShoppingListService(this.repository),
+      async () => {
+        this.initialized++;
+        return new ShoppingListService(this.repository);
+      },
       new AlexaSpeechPresenter(),
       'amzn1.ask.skill.expected'
     ).create();
@@ -112,15 +116,16 @@ describe('AlexaSkillFactory', () => {
     expect(speech(await populatedFixture.intent('ListItemsIntent'))).toContain('milk');
   });
 
-  it('removes and completes uniquely matched items by content', async () => {
+  it('holds removal before provider setup and still completes a uniquely matched item', async () => {
     const fixture = new AlexaSkillFixture([
       new ShoppingListItem('1', 'milk', false),
       new ShoppingListItem('2', 'bread', false)
     ]);
 
-    expect(speech(await fixture.intent('RemoveItemIntent', 'milk'))).toContain('removed');
+    expect(speech(await fixture.intent('RemoveItemIntent', 'milk'))).toContain('retained');
+    expect(fixture.initialized).toBe(0);
     expect(speech(await fixture.intent('CompleteItemIntent', 'bread'))).toContain('bought');
-    expect(fixture.repository.deletedIds).toEqual(['1']);
+    expect(fixture.repository.deletedIds).toEqual([]);
     expect(fixture.repository.completedIds).toEqual(['2']);
   });
 
@@ -130,20 +135,23 @@ describe('AlexaSkillFactory', () => {
       new ShoppingListItem('2', 'whole milk', false)
     ]);
 
-    expect(speech(await fixture.intent('RemoveItemIntent', 'milk'))).toContain('more specific');
+    expect(speech(await fixture.intent('CompleteItemIntent', 'milk'))).toContain('more specific');
     expect(fixture.repository.deletedIds).toEqual([]);
   });
 
-  it('requires Alexa confirmation before clearing completed items', async () => {
+  it('holds clearing completed items without initializing a provider or prompting for confirmation', async () => {
     const fixture = new AlexaSkillFixture([new ShoppingListItem('1', 'milk', true)]);
 
     const pending = await fixture.intent('ClearCompletedIntent');
     const denied = await fixture.intent('ClearCompletedIntent', undefined, 'DENIED');
     const confirmed = await fixture.intent('ClearCompletedIntent', undefined, 'CONFIRMED');
 
-    expect(pending.response?.directives?.[0]?.type).toBe('Dialog.ConfirmIntent');
-    expect(speech(denied)).toContain('not clear');
-    expect(speech(confirmed)).toContain('cleared 1');
+    expect(pending.response?.directives ?? []).toEqual([]);
+    expect(speech(pending)).toContain('retained');
+    expect(speech(denied)).toContain('retained');
+    expect(speech(confirmed)).toContain('retained');
+    expect(fixture.initialized).toBe(0);
+    expect(fixture.repository.deletedIds).toEqual([]);
   });
 
   it.each(['AMAZON.StopIntent', 'AMAZON.CancelIntent'])('handles %s', async (intentName) => {

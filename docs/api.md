@@ -22,12 +22,12 @@ verified on 2026-07-31.
 - `PATCH /v1/items/{itemId}` updates the content of one active task in the
   configured Shopping project. The item ID is first resolved from that active
   list, so a caller cannot use this route to edit another Todoist project.
-- `DELETE /v1/items/{itemId}` permanently deletes one task.
+- `DELETE /v1/items/{itemId}` returns409 `PROVIDER_RETENTION_REQUIRED` without resolving or changing the provider list.
 - `POST /v1/items/{itemId}/complete` closes one task.
 - `POST /v1/items/{itemId}/reopen` reopens one completed task.
-- `DELETE /v1/items?status=completed` deletes all completed tasks returned
-  inside the configured rolling history window and requires
-  `X-Confirm-Destructive-Action: true`.
+- `DELETE /v1/items?status=completed` retains completed tasks and returns409
+  `PROVIDER_RETENTION_REQUIRED` even with `X-Confirm-Destructive-Action: true`.
+  A missing confirmation retains the existing400 response.
 - `GET /v1/todoist/connection` returns tenant `connected|not_connected`,
   `canManageConnection`, and when management is configured a numeric `version`.
   Active catalogue credentials are `server_configured`; replacements are
@@ -48,12 +48,16 @@ verified on 2026-07-31.
 - `GET|POST /v1/task-lists` lists the connected tenant's existing Todoist
   projects or creates a new Todoist project.
 - `GET|POST /v1/task-lists/{listId}/tasks` lists or creates scoped tasks;
-  `PATCH`, `DELETE`, and `/complete` provide edit, removal, and completion.
+  `PATCH` and `/complete` provide edit and completion. The individual `DELETE`
+  returns409 `PROVIDER_RETENTION_REQUIRED` and retains the original task ID.
 - `PUT /v1/task-lists/{listId}/tasks/order` requires an exact active-task ID
   permutation and sends one Todoist `item_reorder` sync command.
-- `DELETE /v1/task-lists/{listId}` requires destructive confirmation, closes
-  every active task, and archives the project only after all closes succeed;
-  Todoist Inbox is rejected because it cannot be archived.
+- `DELETE /v1/task-lists/{listId}` retains the former confirmation requirement
+  and returns409 `PROVIDER_RETENTION_REQUIRED` for confirmed requests. It keeps
+  original project and task states before the former complete-then-archive flow.
+  Todoist exposes a project-level archive and unarchive, while task deletion has
+  no exact identity restore. [Todoist API](https://developer.todoist.com/api/v1/),
+  [Todoist task documentation](https://www.todoist.com/help/todoist/features/introduction-to-tasks-080OAXric).
 - `GET /v1/loops?status=open|closed|all` defaults to open and lists only the
   verified JWT tenant's Lists-owned records. `GET /v1/loops/{loopId}` reads one
   such record. Migration `005_loop_asset_references.sql` widens only the existing

@@ -1,4 +1,8 @@
-import { DestructiveActionNotConfirmedError, ItemNotFoundError } from '../domain/errors.js';
+import {
+  DestructiveActionNotConfirmedError,
+  ItemNotFoundError,
+  ProviderRetentionRequiredError
+} from '../domain/errors.js';
 import { ItemContentPolicy } from '../domain/ItemContentPolicy.js';
 import { ItemMatchingPolicy } from '../domain/ItemMatchingPolicy.js';
 import type { ShoppingListItem } from '../domain/ShoppingListItem.js';
@@ -49,13 +53,12 @@ export class ShoppingListService {
 
   async deleteById(itemId: string): Promise<void> {
     this.validateItemId(itemId);
-    await this.repository.delete(itemId);
+    throw new ProviderRetentionRequiredError();
   }
 
   async deleteByContent(content: string): Promise<ShoppingListItem> {
-    const item = await this.findActiveByContent(content);
-    await this.repository.delete(item.id);
-    return item;
+    this.contentPolicy.validate(content);
+    throw new ProviderRetentionRequiredError();
   }
 
   async completeById(itemId: string): Promise<void> {
@@ -78,11 +81,7 @@ export class ShoppingListService {
     if (!isConfirmed) {
       throw new DestructiveActionNotConfirmedError();
     }
-    const completedItems = await this.repository.list('completed');
-    for (const item of completedItems) {
-      await this.repository.delete(item.id);
-    }
-    return completedItems.length;
+    throw new ProviderRetentionRequiredError('Completed Todoist tasks are retained.');
   }
 
   async isReady(): Promise<boolean> {

@@ -13,7 +13,7 @@ import release_contract
 
 class TodoistUpgradeReleaseTest(unittest.TestCase):
     def target_migrations(self):
-        return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (ROOT / 'migrations').glob('*.sql')}
+        return {name: hashlib.sha256((ROOT / 'migrations' / name).read_bytes()).hexdigest() for name in release_contract.UPGRADE_MIGRATIONS}
 
     def test_target_manifest_binds_all_seven_committed_migrations(self):
         target = release_contract.build_upgrade_manifest(revision='a'*40, image=release_contract.IMAGE_PREFIX+'b'*64, migrations_dir=ROOT/'migrations')

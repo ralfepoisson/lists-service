@@ -16,14 +16,18 @@ REGION = "eu-west-1"
 VERSION = "0.9.0"
 MIGRATION = "001_loops.sql"
 UPGRADE_VERSION = "0.12.2"
+RELATIONSHIP_VERSION = "0.13.0"
 PREVIOUS_CALENDAR_VERSIONS = ("0.12.0", "0.12.1")
 LEGACY_UPGRADE_VERSIONS = ("0.10.1", "0.10.3", "0.10.4", "0.10.5", "0.10.6")
 LEGACY_UPGRADE_MIGRATIONS = ("001_loops.sql", "002_lists_tags.sql", "003_loop_seed_identity.sql", "004_loop_comments.sql", "005_loop_asset_references.sql")
 TODOIST_UPGRADE_MIGRATIONS = LEGACY_UPGRADE_MIGRATIONS + ("006_todoist_connections.sql",)
 UPGRADE_MIGRATIONS = TODOIST_UPGRADE_MIGRATIONS + ("007_loop_mutation_versions.sql",)
+RELATIONSHIP_MIGRATIONS = UPGRADE_MIGRATIONS + ("008_loop_reference_retention.sql", "009_tag_assignment_retention.sql")
 
 
 def migrations_for_version(version):
+    if version == RELATIONSHIP_VERSION:
+        return RELATIONSHIP_MIGRATIONS
     if version in (*PREVIOUS_CALENDAR_VERSIONS, UPGRADE_VERSION):
         return UPGRADE_MIGRATIONS
     if version == "0.11.0":
@@ -33,6 +37,7 @@ def migrations_for_version(version):
     raise ValueError("unsupported release version")
 
 UPGRADE_MANIFEST_KEYS = {"schemaVersion", "component", "version", "revision", "image", "migrations"}
+RELATIONSHIP_MANIFEST_KEYS = UPGRADE_MANIFEST_KEYS | {"predecessor"}
 IMAGE_PREFIX = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/life2-lists@sha256:"
 MANIFEST_KEYS = {
     "schemaVersion", "component", "version", "revision", "image",
@@ -52,13 +57,18 @@ OPTIONAL_RUNTIME_ENV = {"LOG_LEVEL", "COMPLETED_LOOKBACK_DAYS", "TODOIST_API_BAS
 
 
 def validate_manifest(manifest):
-    upgrade = isinstance(manifest, dict) and manifest.get("schemaVersion") == 2
-    keys = UPGRADE_MANIFEST_KEYS if upgrade else MANIFEST_KEYS
-    if not isinstance(manifest, dict) or set(manifest) != keys:
-        raise ValueError("release manifest has unexpected fields")
-    if type(manifest["schemaVersion"]) is not int or manifest["schemaVersion"] != (2 if upgrade else 1):
+    schema = manifest.get("schemaVersion") if isinstance(manifest, dict) else None
+    if type(schema) is not int or schema not in (1, 2, 3):
         raise ValueError("unsupported release manifest schema")
-    if manifest["component"] != "lists-service" or manifest["version"] not in ((*LEGACY_UPGRADE_VERSIONS, "0.11.0", *PREVIOUS_CALENDAR_VERSIONS, UPGRADE_VERSION) if upgrade else (VERSION,)):
+    keys = {1: MANIFEST_KEYS, 2: UPGRADE_MANIFEST_KEYS, 3: RELATIONSHIP_MANIFEST_KEYS}[schema]
+    if set(manifest) != keys:
+        raise ValueError("release manifest has unexpected fields")
+    versions = {
+        1: (VERSION,),
+        2: (*LEGACY_UPGRADE_VERSIONS, "0.11.0", *PREVIOUS_CALENDAR_VERSIONS, UPGRADE_VERSION),
+        3: (RELATIONSHIP_VERSION,),
+    }[schema]
+    if manifest["component"] != "lists-service" or manifest["version"] not in versions:
         raise ValueError("release component or version mismatch")
     if not isinstance(manifest["revision"], str) or not re.fullmatch(
         r"[0-9a-f]{40}", manifest["revision"]
@@ -68,13 +78,27 @@ def validate_manifest(manifest):
         re.escape(IMAGE_PREFIX) + r"[0-9a-f]{64}", manifest["image"]
     ):
         raise ValueError("release image must be the exact ECR digest")
-    if upgrade:
+    if schema in (2, 3):
         migrations = manifest["migrations"]
         if not isinstance(migrations, dict) or set(migrations) != set(migrations_for_version(manifest["version"])) or any(
             not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
             for value in migrations.values()
         ):
             raise ValueError("upgrade migration identities are incomplete")
+        if schema == 3:
+            predecessor = manifest["predecessor"]
+            if (
+                not isinstance(predecessor, dict)
+                or set(predecessor) != {"version", "revision", "image"}
+                or predecessor["version"] != UPGRADE_VERSION
+                or not isinstance(predecessor["revision"], str)
+                or not re.fullmatch(r"[0-9a-f]{40}", predecessor["revision"])
+                or predecessor["revision"] == manifest["revision"]
+                or not isinstance(predecessor["image"], str)
+                or not re.fullmatch(re.escape(IMAGE_PREFIX) + r"[0-9a-f]{64}", predecessor["image"])
+                or predecessor["image"] == manifest["image"]
+            ):
+                raise ValueError("relationship release requires an exact distinct 0.12.2 predecessor")
         return
     if manifest["migration"] != MIGRATION or not isinstance(
         manifest["migrationSha256"], str
@@ -119,6 +143,32 @@ def build_upgrade_manifest(*, revision, image, migrations_dir):
         "schemaVersion": 2, "component": "lists-service", "version": UPGRADE_VERSION,
         "revision": revision, "image": image,
         "migrations": {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in UPGRADE_MIGRATIONS},
+    }
+    validate_manifest(manifest)
+    return manifest
+
+
+def verify_relationship_migrations(predecessor, migrations_dir):
+    validate_manifest(predecessor)
+    if predecessor["schemaVersion"] != 2 or predecessor["version"] != UPGRADE_VERSION:
+        raise ValueError("relationship release requires the accepted 0.12.2 manifest")
+    root = pathlib.Path(migrations_dir)
+    migrations = {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in RELATIONSHIP_MIGRATIONS}
+    if predecessor["migrations"] != {name: migrations[name] for name in UPGRADE_MIGRATIONS}:
+        raise ValueError("relationship release changes baseline migration contents")
+    return migrations
+
+
+def build_relationship_manifest(*, revision, image, migrations_dir, predecessor):
+    migrations = verify_relationship_migrations(predecessor, migrations_dir)
+    manifest = {
+        "schemaVersion": 3,
+        "component": "lists-service",
+        "version": RELATIONSHIP_VERSION,
+        "revision": revision,
+        "image": image,
+        "migrations": migrations,
+        "predecessor": {name: predecessor[name] for name in ("version", "revision", "image")},
     }
     validate_manifest(manifest)
     return manifest
@@ -232,16 +282,33 @@ def main():
     upgrade_command.add_argument("image")
     upgrade_command.add_argument("migrations_dir", type=pathlib.Path)
     upgrade_command.add_argument("output", type=pathlib.Path)
+    verify_relationship = subcommands.add_parser("verify-relationship-predecessor")
+    verify_relationship.add_argument("predecessor", type=pathlib.Path)
+    verify_relationship.add_argument("migrations_dir", type=pathlib.Path)
+    relationship_command = subcommands.add_parser("emit-relationship-manifest")
+    relationship_command.add_argument("revision")
+    relationship_command.add_argument("image")
+    relationship_command.add_argument("migrations_dir", type=pathlib.Path)
+    relationship_command.add_argument("predecessor", type=pathlib.Path)
+    relationship_command.add_argument("output", type=pathlib.Path)
     args = parser.parse_args()
     try:
         if args.command == "validate-manifest":
             parse_manifest(args.path.read_bytes())
             print("manifest=valid")
+        elif args.command == "verify-relationship-predecessor":
+            verify_relationship_migrations(parse_manifest(args.predecessor.read_bytes()), args.migrations_dir)
+            print("relationship_predecessor=valid")
         elif args.command == "validate-env":
             load_protected_env(args.path, args.kind)
             print("candidate_env=valid")
         else:
-            if args.command == "emit-upgrade-manifest":
+            if args.command == "emit-relationship-manifest":
+                manifest = build_relationship_manifest(
+                    revision=args.revision, image=args.image, migrations_dir=args.migrations_dir,
+                    predecessor=parse_manifest(args.predecessor.read_bytes()),
+                )
+            elif args.command == "emit-upgrade-manifest":
                 manifest = build_upgrade_manifest(revision=args.revision, image=args.image, migrations_dir=args.migrations_dir)
             else:
                 manifest = build_manifest(revision=args.revision, image=args.image, migration_file=args.migration_file)

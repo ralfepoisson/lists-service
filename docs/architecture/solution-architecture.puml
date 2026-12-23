@@ -240,4 +240,9 @@ Release-only explicit Calendar profile: genuine own Auth + disposable
 foreign DB namespace sentinel; no Auth impersonation/provider/customer row.
 Default two-genuine-tenant gate retained; narrower evidence labelled explicitly.
 end note
+note "0.13 relationship release admission uses the exact 0.12.2 digest and ledger.
+
+The successor applies migrations twice on a disposable restore.
+
+The same successor image keeps archive reads available in rollback mode." as ListsRetentionRehearsal
 @enduml

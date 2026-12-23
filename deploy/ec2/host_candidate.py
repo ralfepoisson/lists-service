@@ -7,6 +7,8 @@ two existing Lists Apache loopback targets; ALB, DNS and Lambda are preserved.
 """
 
 import argparse
+import fcntl
+import hashlib
 import json
 import os
 import pathlib
@@ -20,8 +22,8 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from urllib.parse import quote, unquote, urlsplit
 
-from backup_restore import perform_backup_restore
-from release_contract import ACCOUNT, IMAGE_PREFIX, REGION, migrations_for_version, LEGACY_UPGRADE_MIGRATIONS, LEGACY_UPGRADE_VERSIONS, UPGRADE_MIGRATIONS, UPGRADE_VERSION, PREVIOUS_CALENDAR_VERSIONS, load_protected_env, parse_manifest
+from backup_restore import perform_backup_restore, perform_relationship_rehearsal
+from release_contract import ACCOUNT, IMAGE_PREFIX, REGION, migrations_for_version, LEGACY_UPGRADE_MIGRATIONS, LEGACY_UPGRADE_VERSIONS, UPGRADE_MIGRATIONS, UPGRADE_VERSION, PREVIOUS_CALENDAR_VERSIONS, load_protected_env, parse_manifest, validate_manifest
 
 
 APP_ROOT = pathlib.Path("/srv/apps/life2-lists")
@@ -35,7 +37,7 @@ class CandidateFailure(Exception):
     pass
 
 
-def render_compose(*, image, runtime_env, migration_env, port, ingress_network=None):
+def render_compose(*, image, runtime_env, migration_env, port, ingress_network=None, relationship_writes=None):
     if not isinstance(image, str) or not re.fullmatch(
         re.escape(IMAGE_PREFIX) + r"[0-9a-f]{64}", image
     ) or port not in PORTS:
@@ -47,6 +49,8 @@ def render_compose(*, image, runtime_env, migration_env, port, ingress_network=N
             str(APP_ROOT / "shared") + "/"
         ) or ".." in pathlib.PurePath(candidate).parts:
             raise ValueError("candidate environment path is invalid")
+    if relationship_writes is not None and type(relationship_writes) is not bool:
+        raise ValueError("Lists relationship write mode must be explicit")
     common = {
         "image": image,
         "read_only": True,
@@ -68,6 +72,8 @@ def render_compose(*, image, runtime_env, migration_env, port, ingress_network=N
                 "command": ["node", "local-rest.cjs"],
                 "restart": "unless-stopped",
                 "env_file": [runtime_env],
+                **({"environment": {"LISTS_RELATIONSHIP_ARCHIVE_WRITES": str(relationship_writes).lower()}}
+                   if relationship_writes is not None else {}),
                 "ports": [f"127.0.0.1:{port}:3000"],
                 "networks": ["postgresql", "ingress"],
                 "healthcheck": {
@@ -261,6 +267,8 @@ def _retained_ingress_network(manifest):
 def stage_candidate(staged, *, calendar_owner_sentinel=False):
     _require_installed_tools()
     manifest, data = _snapshot_manifest(staged)
+    if manifest["schemaVersion"] == 3:
+        raise CandidateFailure("relationship predecessor requires separate scratch admission")
     if manifest["schemaVersion"] == 2 and manifest["version"] != UPGRADE_VERSION:
         raise CandidateFailure("candidate must match the reviewed target patch version")
     if _run([AWS, "sts", "get-caller-identity", "--query", "Account", "--output", "text"]).decode().strip() != ACCOUNT:
@@ -270,12 +278,7 @@ def stage_candidate(staged, *, calendar_owner_sentinel=False):
         (APP_ROOT, 0o750), (shared, 0o700),
         (APP_ROOT / "releases", 0o700), (APP_ROOT / "backups", 0o750),
     ):
-        metadata = directory.lstat()
-        if (
-            not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != 0
-            or metadata.st_gid != 0 or stat.S_IMODE(metadata.st_mode) != mode
-        ):
-            raise CandidateFailure("protected Lists directory metadata is invalid")
+        _protected_directory(directory, mode)
     runtime = shared / "runtime.env"
     migration = shared / "migration.env"
     backup_env = shared / "backup.env"
@@ -372,6 +375,163 @@ def stage_candidate(staged, *, calendar_owner_sentinel=False):
             except CandidateFailure:
                 pass
         raise
+
+
+def verify_relationship_predecessor(manifest, retained, public_version):
+    validate_manifest(manifest)
+    validate_manifest(retained)
+    if manifest["schemaVersion"] != 3 or retained["schemaVersion"] != 2:
+        raise CandidateFailure("Lists relationship predecessor or successor manifest differs")
+    predecessor = manifest["predecessor"]
+    if predecessor != {key: retained[key] for key in ("version", "revision", "image")} or any(
+        public_version.get(key) != predecessor[key] for key in ("version", "revision")
+    ):
+        raise CandidateFailure("protected and served Lists predecessor provenance differs")
+    return expected_baseline_tables(retained, manifest["migrations"])
+
+
+def _protected_relationship_stage(shared, manifest, data):
+    from candidate_smoke import _request, _expect
+
+    base = "https://lists.life-sqrd.com"
+    previous_path = APP_ROOT / "releases" / manifest["predecessor"]["revision"] / "release.json"
+    _trusted_file(previous_path, 0o600)
+    retained = parse_manifest(previous_path.read_bytes())
+    before = _expect(*_request(base, "/version"), 200)
+    verify_relationship_predecessor(manifest, retained, before)
+    _expect(*_request(base, "/health"), 200)
+    alias = _alias_version()
+    runtime = shared / "runtime.env"
+    migration = shared / "migration.env"
+    runtime_values = load_protected_env(runtime, "runtime")
+    migration_values = load_protected_env(migration, "migration")
+    backup_values = load_protected_env(shared / "backup.env", "backup")
+    if urlsplit(runtime_values["DATABASE_URL"]).username == urlsplit(migration_values["DATABASE_URL"]).username:
+        raise CandidateFailure("runtime and migration database roles must differ")
+    if backup_values["PGUSER_BACKUP"] == backup_values["PGUSER_RESTORE"]:
+        raise CandidateFailure("backup and restore database roles must differ")
+    if not runtime_values.get("TODOIST_CONNECTION_KEY_SECRET_ARN"):
+        raise CandidateFailure("existing Lists encryption key configuration is incomplete")
+    release = APP_ROOT / "releases" / manifest["revision"]
+    release.mkdir(mode=0o700, exist_ok=True)
+    _protected_directory(release, 0o700)
+    _write_or_verify_bytes(release / "release.json", data)
+    receipt_path = release / "relationship-rehearsal.json"
+    if receipt_path.exists():
+        _trusted_file(receipt_path, 0o600)
+        receipt = json.loads(receipt_path.read_text())
+        if receipt.get("status") != "relationship-rehearsed" or any(
+            receipt.get(key) != manifest[key] for key in ("revision", "image", "predecessor", "migrations")
+        ) or receipt.get("aliasVersion") != alias or (
+            receipt.get("preMigrationRollback"), receipt.get("postMigrationRollback"),
+            receipt.get("relationshipFactsPreserved"), receipt.get("migrationReplayVerified"),
+        ) != ("predecessor", "successor-paused", True, True):
+            raise CandidateFailure("existing Lists relationship receipt differs")
+        backup_name = receipt.get("backupFile", "")
+        if not re.fullmatch(manifest["revision"] + r"-relationship-[0-9]{20}Z\.dump", backup_name):
+            raise CandidateFailure("existing Lists relationship backup identity differs")
+        backup = APP_ROOT / "backups" / backup_name
+        _trusted_file(backup, 0o600)
+        with backup.open("rb") as source:
+            if hashlib.file_digest(source, "sha256").hexdigest() != receipt.get("backupSha256"):
+                raise CandidateFailure("existing Lists relationship backup checksum differs")
+        print("lists_relationship_rehearsal=reused revision=" + manifest["revision"])
+        return
+    _verify_image(manifest)
+    port = _available_port()
+    ingress, tables = _retained_ingress_network(manifest)
+    if tables != 8:
+        raise CandidateFailure("Lists relationship release requires the accepted 0.12.2 schema")
+    paused = render_compose(image=manifest["image"], runtime_env=str(runtime), migration_env=str(migration),
+                            port=port, ingress_network=ingress, relationship_writes=False)
+    del paused["services"]["migrate"]
+    paused_path = release / "compose.relationship-paused.json"
+    _write_or_verify_bytes(paused_path, (json.dumps(paused, separators=(",", ":")) + "\n").encode())
+    _compose("life2-lists-" + manifest["revision"][:12], paused_path, "config", "--quiet")
+
+    def apply_migrations(scratch):
+        if not re.fullmatch(r"lists_restore_[0-9a-f]{16}", scratch):
+            raise CandidateFailure("Lists relationship migration rehearsal requires a disposable restore")
+        environment = release / "relationship-restore.env"
+        username = quote(backup_values["PGUSER_RESTORE"], safe="")
+        password = quote(backup_values["PGPASSWORD_RESTORE"], safe="")
+        with open(environment, "x", encoding="utf-8", opener=_private_file_opener) as output:
+            output.write(f"DATABASE_URL=postgresql://{username}:{password}@postgres:5432/{scratch}\n")
+        try:
+            _run([DOCKER, "run", "--rm", "--read-only", "--cap-drop=ALL",
+                  "--security-opt", "no-new-privileges:true", "--network", "personal-projects-postgresql",
+                  "--env-file", str(environment), manifest["image"], "node", "migrate.cjs"], timeout=180)
+        finally:
+            environment.unlink()
+
+    backup_path = APP_ROOT / "backups" / (manifest["revision"] + "-relationship-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + ".dump")
+    evidence = perform_relationship_rehearsal(
+        predecessor=retained["migrations"], successor=manifest["migrations"], apply_migrations=apply_migrations,
+        host=backup_values["PGHOST_HELPER"], port=5432, database=backup_values["PGDATABASE"],
+        backup_user=backup_values["PGUSER_BACKUP"], backup_password=backup_values["PGPASSWORD_BACKUP"],
+        restore_user=backup_values["PGUSER_RESTORE"], restore_password=backup_values["PGPASSWORD_RESTORE"],
+        backup_path=backup_path, bin_dir=pathlib.Path("/usr/bin"),
+    )
+    verify_relationship_predecessor(manifest, retained, _expect(*_request(base, "/version"), 200))
+    _expect(*_request(base, "/health"), 200)
+    if _alias_version() != alias:
+        raise CandidateFailure("active Lambda alias changed during Lists relationship rehearsal")
+    receipt = {
+        "schemaVersion": 1, "status": "relationship-rehearsed", "revision": manifest["revision"],
+        "image": manifest["image"], "predecessor": manifest["predecessor"], "migrations": manifest["migrations"],
+        "preMigrationRollback": evidence["preMigrationRollback"], "postMigrationRollback": evidence["postMigrationRollback"],
+        "backupFile": backup_path.name, "backupSha256": evidence["sha256"], "relationshipFactsPreserved": True,
+        "migrationReplayVerified": True, "aliasVersion": alias, "retainedIngress": ingress,
+        "candidatePort": port, "validatedAt": datetime.now(timezone.utc).isoformat(),
+    }
+    with open(receipt_path, "x", encoding="utf-8", opener=_private_file_opener) as output:
+        json.dump(receipt, output, separators=(",", ":"))
+        output.write("\n")
+        output.flush()
+        os.fsync(output.fileno())
+    print("lists_relationship_rehearsal=verified revision=" + manifest["revision"])
+
+
+def _private_file_opener(path, flags):
+    return os.open(path, flags | os.O_NOFOLLOW, 0o600)
+
+
+def _protected_directory(directory, mode):
+    metadata = directory.lstat()
+    if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != 0 or metadata.st_gid != 0 or stat.S_IMODE(metadata.st_mode) != mode:
+        raise CandidateFailure("protected Lists directory metadata is invalid")
+
+
+def _write_or_verify_bytes(path, data):
+    try:
+        with open(path, "xb", opener=_private_file_opener) as output:
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+    except FileExistsError:
+        _trusted_file(path, 0o600)
+        if path.read_bytes() != data:
+            raise CandidateFailure("existing Lists relationship stage differs")
+
+
+def prepare_relationship_retention(staged):
+    _require_installed_tools()
+    manifest, data = _snapshot_manifest(staged)
+    if manifest["schemaVersion"] != 3:
+        raise CandidateFailure("relationship admission requires its dedicated release manifest")
+    shared = APP_ROOT / "shared"
+    for directory, mode in ((APP_ROOT, 0o750), (shared, 0o700), (APP_ROOT / "releases", 0o700), (APP_ROOT / "backups", 0o750)):
+        _protected_directory(directory, mode)
+    lock = shared / "relationship-rehearsal.lock"
+    with open(lock, "a+b", opener=_private_file_opener) as handle:
+        _trusted_file(lock, 0o600)
+        locked = os.fstat(handle.fileno())
+        if (locked.st_dev, locked.st_ino) != (lock.stat().st_dev, lock.stat().st_ino):
+            raise CandidateFailure("Lists relationship admission lock changed")
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if _run([AWS, "sts", "get-caller-identity", "--query", "Account", "--output", "text"]).decode().strip() != ACCOUNT:
+            raise CandidateFailure("AWS account identity mismatch")
+        _protected_relationship_stage(shared, manifest, data)
 
 
 def wait_for_public_acceptance(accept, attempts=10):
@@ -540,10 +700,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("staged_manifest", type=pathlib.Path, nargs="?")
     parser.add_argument("--activate")
+    parser.add_argument("--prepare-relationship-retention", action="store_true", help="Rehearse release migration in a scratch restore without activating it")
     parser.add_argument("--calendar-owner-sentinel", action="store_true", help="Explicit limited Calendar profile; never equivalent to two-principal proof")
     args = parser.parse_args()
     try:
-        if args.activate is not None and args.staged_manifest is None:
+        if args.prepare_relationship_retention:
+            if args.staged_manifest is None or args.activate is not None or args.calendar_owner_sentinel:
+                raise CandidateFailure("select the dedicated relationship rehearsal only")
+            prepare_relationship_retention(args.staged_manifest)
+        elif args.activate is not None and args.staged_manifest is None:
             activate_upgrade(args.activate, calendar_owner_sentinel=args.calendar_owner_sentinel)
         elif args.staged_manifest is not None and args.activate is None:
             stage_candidate(args.staged_manifest, calendar_owner_sentinel=args.calendar_owner_sentinel)

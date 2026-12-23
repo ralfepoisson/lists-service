@@ -10,7 +10,7 @@ import { LoopNotFoundError } from '../../src/domain/errors.js';
 const databaseUrl = process.env['LISTS_TEST_DATABASE_URL'];
 
 describe.skipIf(!databaseUrl)('PostgresLoopRepository on disposable PostgreSQL', () => {
-  const repository = new PostgresLoopRepository(databaseUrl ?? '');
+  const repository = new PostgresLoopRepository(databaseUrl ?? '', true);
   const createdAt = new Date('2026-10-02T12:00:00.000Z');
   const loop = (
     id: string,

@@ -662,7 +662,7 @@ describe('RestApiController', () => {
       expect(JSON.parse(response.body)).toEqual({
         schemaVersion: 1,
         component: 'lists-service',
-        version: '0.12.2',
+        version: '0.13.0',
         revision: 'lists-test-revision'
       });
     } finally {

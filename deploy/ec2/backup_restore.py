@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 import pathlib
 import secrets
@@ -156,6 +157,98 @@ def perform_backup_restore(
         "restored_counts": restored_counts,
         "schema_table_count": source_tables,
         "sha256": checksum,
+    }
+
+
+def relationship_rollback_mode(ledger, guards, predecessor, successor):
+    if ledger == predecessor and guards is False:
+        return "predecessor"
+    if ledger == successor and guards is True:
+        return "successor-paused"
+    raise BackupRestoreError("ambiguous Lists relationship schema; keep ingress on hold")
+
+
+def _relationship_state(bin_dir, *, host, port, database, user, password):
+    # Compare original facts in PostgreSQL. No relationship identifiers or row content
+    # leave the database connection, including in protected release receipts.
+    query = """
+      SET TIME ZONE 'UTC';
+      SELECT json_build_object(
+        'ledger', (SELECT jsonb_object_agg(name,sha256) FROM public.lists_schema_migrations),
+        'guards', ARRAY[
+          to_regclass('public.loop_reference_lifecycle_events') IS NOT NULL,
+          to_regclass('public.lists_tag_assignment_events') IS NOT NULL,
+          EXISTS (SELECT 1 FROM pg_catalog.pg_trigger
+                  WHERE tgrelid='public.loop_related_records'::regclass
+                    AND tgname='loop_reference_delete_guard' AND tgenabled IN ('O','A')),
+          EXISTS (SELECT 1 FROM pg_catalog.pg_trigger
+                  WHERE tgrelid='public.lists_tag_assignments'::regclass
+                    AND tgname='tag_assignment_delete_guard' AND tgenabled IN ('O','A'))
+        ],
+        'references', (SELECT encode(sha256(convert_to(COALESCE(string_agg(
+          row_to_json(r)::text, chr(10) ORDER BY loop_id,record_kind,record_id),''),'UTF8')),'hex')
+          FROM (SELECT loop_id,record_kind,record_id,label,ordinal FROM public.loop_related_records) r),
+        'assignments', (SELECT encode(sha256(convert_to(COALESCE(string_agg(
+          row_to_json(a)::text, chr(10) ORDER BY account_id,tag_id,entity_kind,list_id,entity_id),''),'UTF8')),'hex')
+          FROM (SELECT account_id,tag_id,entity_kind,provider,list_id,entity_id,created_at FROM public.lists_tag_assignments) a)
+      )
+    """
+    result = _run(
+        pathlib.Path(bin_dir) / "psql", ["-XqAt", "-v", "ON_ERROR_STOP=1", "-d", database, "-c", query],
+        user=user, password=password, host=host, port=port,
+    )
+    try:
+        state = json.loads(result.stdout)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise BackupRestoreError("invalid Lists relationship verification readback") from exc
+    parts = state["guards"]
+    if parts == [True] * 4:
+        state["guards"] = True
+    elif parts == [False] * 4:
+        state["guards"] = False
+    else:
+        raise BackupRestoreError("incomplete Lists relationship protections")
+    return state
+
+
+def perform_relationship_rehearsal(*, predecessor, successor, apply_migrations, **backup):
+    """Qualify forward migration and safe rollback choices on a disposable restore."""
+    if backup["host"] != "127.0.0.1" or not 1 <= int(backup["port"]) <= 65535:
+        raise BackupRestoreError("relationship rehearsal must use PostgreSQL loopback")
+
+    def inspect(database, user, password):
+        return _relationship_state(backup["bin_dir"], host=backup["host"], port=backup["port"],
+                                   database=database, user=user, password=password)
+
+    def baseline():
+        state = inspect(backup["database"], backup["backup_user"], backup["backup_password"])
+        if relationship_rollback_mode(state["ledger"], state["guards"], predecessor, successor) != "predecessor":
+            raise BackupRestoreError("relationship admission requires the exact source baseline")
+        return state
+
+    before = baseline()
+
+    def rehearse(scratch):
+        restored = inspect(scratch, backup["restore_user"], backup["restore_password"])
+        if restored != before:
+            raise BackupRestoreError("restored Lists relationship facts or migration history differ")
+        for _ in range(2):
+            apply_migrations(scratch)
+            upgraded = inspect(scratch, backup["restore_user"], backup["restore_password"])
+            if relationship_rollback_mode(upgraded["ledger"], upgraded["guards"], predecessor, successor) != "successor-paused":
+                raise BackupRestoreError("relationship rehearsal failed to reach the exact target schema")
+            if any(upgraded[key] != before[key] for key in ("references", "assignments")):
+                raise BackupRestoreError("relationship migration changed original reference or assignment facts")
+
+    result = perform_backup_restore(**backup, rehearsal=rehearse)
+    if result["schema_table_count"] != 8 or baseline() != before:
+        raise BackupRestoreError("source Lists relationships or predecessor schema changed during rehearsal")
+    return {
+        **result,
+        "preMigrationRollback": "predecessor",
+        "postMigrationRollback": "successor-paused",
+        "relationshipFactsPreserved": True,
+        "migrationReplayVerified": True,
     }
 
 

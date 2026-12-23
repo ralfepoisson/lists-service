@@ -12,7 +12,7 @@ import release_contract
 
 class CalendarUpgradeReleaseTest(unittest.TestCase):
     def migrations(self):
-        return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (ROOT / 'migrations').glob('*.sql')}
+        return {name: hashlib.sha256((ROOT / 'migrations' / name).read_bytes()).hexdigest() for name in release_contract.UPGRADE_MIGRATIONS}
 
     def test_target_is_012_and_binds_every_migration_including_007(self):
         target = release_contract.build_upgrade_manifest(revision='a'*40, image=release_contract.IMAGE_PREFIX+'b'*64, migrations_dir=ROOT/'migrations')
@@ -33,7 +33,9 @@ class CalendarUpgradeReleaseTest(unittest.TestCase):
 
     def test_publisher_never_mislabels_012_as_011(self):
         source=(ROOT/'scripts/publish-ec2-candidate.sh').read_text()
-        self.assertIn('--build-arg COMPONENT_VERSION=0.12.2',source)
+        self.assertIn('0.12.2) ;;', source)
+        self.assertIn('COMPONENT_VERSION=$component_version', source)
+        self.assertIn('verify-relationship-predecessor', source)
 
     def test_unselected_candidate_does_not_advertise_a_shared_canonical_alias(self):
         compose=host_candidate.render_compose(image=release_contract.IMAGE_PREFIX+'a'*64, runtime_env='/srv/apps/life2-lists/shared/runtime.env', migration_env='/srv/apps/life2-lists/shared/migration.env', port=43240)

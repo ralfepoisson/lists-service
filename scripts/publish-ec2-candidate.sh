@@ -16,6 +16,15 @@ fi
 for executable in aws docker git node npm python3; do
   command -v "$executable" >/dev/null || { echo "missing $executable" >&2; exit 69; }
 done
+component_version="$(node -p 'require(process.argv[1]).version' "$repo/package.json")"
+case "$component_version" in
+  0.12.2) ;;
+  0.13.0)
+    predecessor="${LISTS_RELATIONSHIP_PREDECESSOR_MANIFEST:?Exact accepted 0.12.2 predecessor manifest required}"
+    python3 "$repo/deploy/ec2/release_contract.py" verify-relationship-predecessor "$predecessor" "$repo/migrations"
+    ;;
+  *) echo 'unsupported Lists candidate release version' >&2; exit 65 ;;
+esac
 account=154596858576
 region=eu-west-1
 repository=life2-lists
@@ -46,15 +55,20 @@ else
   aws ecr get-login-password --region "$region" | docker login --username AWS --password-stdin "$registry" >/dev/null
 fi
 docker buildx build --builder "$builder" --platform linux/arm64 \
-  --build-arg "LIFE2_RELEASE_REVISION=$sha" --build-arg COMPONENT_VERSION=0.12.2 \
+  --build-arg "LIFE2_RELEASE_REVISION=$sha" --build-arg "COMPONENT_VERSION=$component_version" \
   --provenance=true --sbom=true --push -t "$tag" "$repo"
 digest="$(aws ecr describe-images --region "$region" --repository-name "$repository" \
   --image-ids "imageTag=git-$sha" --query 'imageDetails[0].imageDigest' --output text)"
 image="$registry/$repository@$digest"
 output="$repo/release-output/$sha"
 mkdir -p "$output"
-python3 "$repo/deploy/ec2/release_contract.py" emit-upgrade-manifest "$sha" "$image" \
-  "$repo/migrations" "$output/release.json"
+if [[ "$component_version" == 0.13.0 ]]; then
+  python3 "$repo/deploy/ec2/release_contract.py" emit-relationship-manifest "$sha" "$image" \
+    "$repo/migrations" "$predecessor" "$output/release.json"
+else
+  python3 "$repo/deploy/ec2/release_contract.py" emit-upgrade-manifest "$sha" "$image" \
+    "$repo/migrations" "$output/release.json"
+fi
 python3 "$repo/deploy/ec2/release_contract.py" validate-manifest "$output/release.json"
 printf 'lists_candidate_published=%s\n' "$sha"
 printf 'manifest=%s\n' "$output/release.json"

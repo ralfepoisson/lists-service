@@ -360,3 +360,46 @@ reviewed as this contract; it is never silently treated as equivalent.
 The0.12.2 patch also restores the full comment/CORS/Todoist/safe-heartbeat smoke
 assertions for0.12.1 and0.12.2, preserving exact0.12.0/0.12.1 recovery recognition
 and every existing schema/migration checksum. No domain schema changes.
+
+## Lists relationship retention rehearsal (0.13.0)
+
+The 0.13.0 manifest binds its own immutable image, the accepted 0.12.2 image and
+revision, and all nine migration checksums. The seven pre-existing files must
+match the retained release byte for byte. Historical candidate staging and
+activation still have their original target and reject this successor manifest.
+
+With separate owner authorization for protected host tooling and backup
+custody, the installed root runner may run the isolated admission command with
+an exact staged successor manifest.
+
+```sh
+sudo /usr/local/sbin/life2-lists-candidate \
+  --prepare-relationship-retention /tmp/life2-lists-release-REVISION/release.json
+```
+
+This path checks the retained public version and health, local ingress
+ownership, canonical migration ledger, and immutable candidate image. It uses
+separate protected backup and restore roles, restores to an owned disposable
+PostgreSQL database, runs the candidate's exact migrations there twice, and
+compares the prior reference and tag assignment facts without exporting rows.
+It retains the original backup and a private receipt. It renders a paused
+API configuration for inspection without including a migration service. Live ingress, live migrations, Lambda,
+DNS, and provider state are outside this command. A rehearsal receipt establishes
+backup and compatibility evidence only and carries no activation permission.
+
+A later cutover requires a separate authorized maintenance window and an exact
+source/image receipt. Quiesce Lists traffic and verify the accepted predecessor
+remains the only acting runtime. Use a fresh protected backup and an independently
+verified scratch restore. Before a live migration commits, the old 0.12.2 image
+is selectable only while the exact seven checksums and original schema remain.
+After 008 and 009 have both committed, retain the exact 0.13.0 image with
+`LISTS_RELATIONSHIP_ARCHIVE_WRITES=false`. It preserves active and archive reads
+while pausing relationship archive and restore. A partial or drifted migration
+holds ingress pending reconciliation of the exact candidate and durable ledger.
+The old image reads archived relationships as active. Its physical deletes also
+trip the new guards. Reselecting it on schema 008 or 009 is prohibited. A
+pre-migration backup is a protected recovery source. Restoring it over an active
+database can discard later writes and requires separate owner authorization.
+The Calendar sentinel profile has separate scope and supplies no evidence for
+this Lists release. Production readbacks stay passive within the authorized
+health, readiness, version and protected connectivity boundaries.

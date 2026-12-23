@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1.7
-FROM node:24.22.2-bookworm-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf383b1920c AS build
+# Bundle platform-independent JavaScript on the builder. The runtime keeps the target platform.
+FROM --platform=$BUILDPLATFORM node:24.22.2-bookworm-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf383b1920c AS build
 RUN npm install --global npm@11.16.0 && npm cache clean --force
 WORKDIR /app
 COPY package.json package-lock.json ./

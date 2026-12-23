@@ -159,8 +159,14 @@ export class RestControllerFactory {
       this.config.todoistTenantCatalogSecretArn,
       await createTodoistManagement(this.config, this.secrets)
     );
-    const loopRepository = new PostgresLoopRepository(this.config.requiredDatabaseUrl());
-    const tagRepository = new PostgresTagRepository(this.config.requiredDatabaseUrl());
+    const loopRepository = new PostgresLoopRepository(
+      this.config.requiredDatabaseUrl(),
+      this.config.relationshipArchiveWrites
+    );
+    const tagRepository = new PostgresTagRepository(
+      this.config.requiredDatabaseUrl(),
+      this.config.relationshipArchiveWrites
+    );
     return new RestApiController(
       new CompositeRestAuthenticator([
         new RestBearerAuthenticator(restToken, security.life2AllowedAccountId),

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Pool, type PoolClient } from 'pg';
 import { describe, expect, it } from 'vitest';
 import { LoopService } from '../../src/application/LoopService.js';
+import { PostgresTagRepository } from '../../src/adapters/postgres/PostgresTagRepository.js';
 import { PostgresLoopRepository } from '../../src/adapters/postgres/PostgresLoopRepository.js';
 import { Loop, type CalendarReferenceAppend } from '../../src/domain/Loop.js';
 
@@ -12,6 +13,7 @@ type Context = {
   admin: Pool;
   schema: string;
   application: string;
+  dsn: string;
 };
 const explicitDsn = process.env['CALENDAR_LOOP_TEST_DSN'];
 if (explicitDsn) {
@@ -42,7 +44,7 @@ async function isolated(work: (context: Context) => Promise<void>, legacy = fals
     try {
       await client.query(`SET search_path TO ${schema}`);
       for (const name of (await readdir('migrations'))
-        .filter((x) => x.endsWith('.sql') && !(legacy && x.startsWith('007_')))
+        .filter((x) => x.endsWith('.sql') && !(legacy && /^00[7-9]_/.test(x)))
         .sort())
         await client.query(await readFile(`migrations/${name}`, 'utf8'));
     } finally {
@@ -52,13 +54,14 @@ async function isolated(work: (context: Context) => Promise<void>, legacy = fals
     if (!explicitDsn) url.searchParams.set('host', '/tmp');
     url.searchParams.set('options', `-c search_path=${schema}`);
     url.searchParams.set('application_name', schema);
-    repository = new PostgresLoopRepository(url.toString());
+    repository = new PostgresLoopRepository(url.toString(), true);
     await work({
       repository,
       service: new LoopService(repository),
       admin,
       schema,
-      application: schema
+      application: schema,
+      dsn: url.toString()
     });
   } finally {
     if (repository) await repository.close();
@@ -113,6 +116,203 @@ function observed<T>(work: Promise<T>): Promise<{ value: T } | { error: unknown 
 describe.skipIf(process.env['CALENDAR_LOOP_TEST_PG'] !== 'local-disposable-schema')(
   'Loop mutation real PostgreSQL',
   () => {
+    it('retains the exact detached reference and preserves unrelated references', async () =>
+      isolated(async (c) => {
+        const discarded = {
+          kind: 'document' as const,
+          recordId: 'original',
+          label: 'Original label'
+        };
+        const kept = { kind: 'task' as const, recordId: 'kept', label: 'Kept label' };
+        const loop = await c.service.create('owner', 'creator', {
+          title: 'Retention fixture',
+          outcome: 'Done',
+          relatedRecords: [discarded, kept]
+        });
+        const updated = await c.service.update('owner', 'editor', loop.id, {
+          relatedRecords: [kept],
+          expectedVersion: loop.version
+        });
+        expect(updated.relatedRecords).toEqual([kept]);
+        const rows = await c.admin.query<{ record_id: string; label: string }>(
+          `SELECT record_id,label FROM ${c.schema}.loop_related_records WHERE loop_id=$1 ORDER BY record_id`,
+          [loop.id]
+        );
+        expect(rows.rows).toEqual([
+          { record_id: 'kept', label: 'Kept label' },
+          { record_id: 'original', label: 'Original label' }
+        ]);
+        expect(await c.repository.readReferenceArchive('owner', loop.id)).toEqual({
+          version: updated.version,
+          records: [{ ...discarded, archivedAt: expect.any(String) }]
+        });
+        await expect(c.repository.readReferenceArchive('foreign', loop.id)).rejects.toMatchObject({
+          httpStatus: 404
+        });
+        await expect(
+          c.service.update('owner', 'editor', loop.id, {
+            relatedRecords: [discarded, kept],
+            expectedVersion: loop.version
+          })
+        ).rejects.toMatchObject({ httpStatus: 409 });
+        await expect(
+          c.admin.query(
+            `DELETE FROM ${c.schema}.loop_related_records WHERE loop_id=$1 AND record_id=$2`,
+            [loop.id, discarded.recordId]
+          )
+        ).rejects.toMatchObject({ code: '23514' });
+        const restored = await c.service.update('owner', 'restorer', loop.id, {
+          relatedRecords: [discarded, kept],
+          expectedVersion: updated.version
+        });
+        expect(restored.relatedRecords).toEqual([discarded, kept]);
+        expect((await c.repository.readReferenceArchive('owner', loop.id)).records).toEqual([]);
+        const audit = await c.admin.query(
+          `SELECT action,label,actor_sub,loop_version FROM ${c.schema}.loop_reference_lifecycle_events WHERE loop_id=$1 ORDER BY loop_version`,
+          [loop.id]
+        );
+        expect(audit.rows).toEqual([
+          {
+            action: 'archive',
+            label: discarded.label,
+            actor_sub: 'editor',
+            loop_version: updated.version
+          },
+          {
+            action: 'restore',
+            label: discarded.label,
+            actor_sub: 'restorer',
+            loop_version: restored.version
+          }
+        ]);
+      }));
+
+    it('retains the assignment and restores it without changing unrelated tags', async () =>
+      isolated(async (c) => {
+        const tags = new PostgresTagRepository(c.dsn, true);
+        try {
+          const loop = await c.service.create('owner', 'creator', {
+            title: 'Tag fixture',
+            outcome: 'Done'
+          });
+          const tag = await tags.create('owner', 'Retained');
+          const sibling = await tags.create('owner', 'Sibling');
+          await tags.assign('owner', tag.id, 'loop', loop.id);
+          await tags.assign('owner', sibling.id, 'loop', loop.id);
+          const mutation = { actor: 'archiver', expectedVersion: 1 };
+          await expect(tags.remove('owner', tag.id, 'loop', loop.id)).rejects.toMatchObject({
+            httpStatus: 400
+          });
+          await expect(
+            tags.remove('other', tag.id, 'loop', loop.id, '', mutation)
+          ).rejects.toMatchObject({ httpStatus: 409 });
+          await tags.remove('owner', tag.id, 'loop', loop.id, '', mutation);
+          await tags.remove('owner', tag.id, 'loop', loop.id, '', mutation);
+          expect(await tags.forEntity('owner', 'loop', loop.id)).toEqual([
+            { ...sibling, version: 1 }
+          ]);
+          expect(await tags.forEntity('owner', 'loop', loop.id, '', true)).toEqual([
+            { ...tag, version: 2, archivedAt: expect.any(Date) }
+          ]);
+          expect(await tags.explore('owner', tag.id, 'loop', 5, 0)).toEqual([]);
+          await expect(tags.assign('owner', tag.id, 'loop', loop.id)).rejects.toMatchObject({
+            httpStatus: 409
+          });
+          await expect(
+            tags.assign('owner', tag.id, 'loop', loop.id, '', mutation)
+          ).rejects.toMatchObject({ httpStatus: 409 });
+          await expect(
+            c.admin.query(`DELETE FROM ${c.schema}.lists_tag_assignments WHERE tag_id=$1`, [tag.id])
+          ).rejects.toMatchObject({ code: '23514' });
+          const restore = { actor: 'restorer', expectedVersion: 2 };
+          await tags.assign('owner', tag.id, 'loop', loop.id, '', restore);
+          await tags.assign('owner', tag.id, 'loop', loop.id, '', restore);
+          await expect(
+            tags.remove('owner', tag.id, 'loop', loop.id, '', mutation)
+          ).rejects.toMatchObject({ httpStatus: 409 });
+          const audit = await c.admin.query(
+            `SELECT action,actor_sub,assignment_version FROM ${c.schema}.lists_tag_assignment_events WHERE tag_id=$1 ORDER BY assignment_version`,
+            [tag.id]
+          );
+          expect(audit.rows).toEqual([
+            { action: 'archive', actor_sub: 'archiver', assignment_version: 2 },
+            { action: 'restore', actor_sub: 'restorer', assignment_version: 3 }
+          ]);
+          const rows = await c.admin.query(
+            `SELECT tag_id FROM ${c.schema}.lists_tag_assignments WHERE account_id=$1 AND entity_id=$2`,
+            ['owner', loop.id]
+          );
+          expect(rows.rows.map((row) => row.tag_id).sort()).toEqual([tag.id, sibling.id].sort());
+        } finally {
+          await tags.close();
+        }
+      }));
+
+    it('keeps archive reads and unrelated writes available in the paused rollback runtime', async () =>
+      isolated(async (c) => {
+        const paused = new PostgresLoopRepository(c.dsn, false);
+        const pausedTags = new PostgresTagRepository(c.dsn, false);
+        const activeTags = new PostgresTagRepository(c.dsn, true);
+        try {
+          const original = { kind: 'task' as const, recordId: 'original', label: 'Retained' };
+          const loop = await c.service.create('owner', 'creator', {
+            title: 'Rollback fixture',
+            outcome: 'Done',
+            relatedRecords: [original]
+          });
+          const archived = await c.service.update('owner', 'archiver', loop.id, {
+            expectedVersion: loop.version,
+            relatedRecords: []
+          });
+          const activeVersion = await paused.patch(
+            'owner',
+            loop.id,
+            'editor',
+            { title: 'Preserved' },
+            new Date()
+          );
+          await expect(
+            paused.patch(
+              'owner',
+              loop.id,
+              'editor',
+              {
+                expectedVersion: activeVersion.version,
+                relatedRecords: [original]
+              },
+              new Date()
+            )
+          ).rejects.toMatchObject({ httpStatus: 503 });
+          expect(await paused.readReferenceArchive('owner', loop.id)).toEqual({
+            version: archived.version + 1,
+            records: [{ ...original, archivedAt: expect.any(String) }]
+          });
+          expect((await paused.findById('owner', loop.id))?.relatedRecords).toEqual([]);
+          const tag = await activeTags.create('owner', 'Retained tag');
+          await activeTags.assign('owner', tag.id, 'loop', loop.id);
+          await activeTags.remove('owner', tag.id, 'loop', loop.id, '', {
+            actor: 'editor',
+            expectedVersion: 1
+          });
+          await expect(
+            pausedTags.assign('owner', tag.id, 'loop', loop.id, '', {
+              actor: 'editor',
+              expectedVersion: 2
+            })
+          ).rejects.toMatchObject({ httpStatus: 503 });
+          expect(await pausedTags.forEntity('owner', 'loop', loop.id)).toEqual([]);
+          expect(await pausedTags.forEntity('owner', 'loop', loop.id, '', true)).toEqual([
+            { ...tag, version: 2, archivedAt: expect.any(Date) }
+          ]);
+          const independentTag = await pausedTags.create('owner', 'Independent');
+          expect(await pausedTags.assign('owner', independentTag.id, 'loop', loop.id)).toEqual([
+            { ...independentTag, version: 1 }
+          ]);
+        } finally {
+          await Promise.all([paused.close(), pausedTags.close(), activeTags.close()]);
+        }
+      }));
+
     it('persists integer freshness, rejects foreign owners and makes identical scalar updates no-ops', async () =>
       isolated(async (c) => {
         const loop = await c.service.create('owner', 'author', {
@@ -416,6 +616,7 @@ describe.skipIf(process.env['CALENDAR_LOOP_TEST_PG'] !== 'local-disposable-schem
           const sql = await readFile('migrations/007_loop_mutation_versions.sql', 'utf8');
           await client.query(sql);
           await client.query(sql);
+          await client.query(await readFile('migrations/008_loop_reference_retention.sql', 'utf8'));
         } finally {
           client.release();
         }

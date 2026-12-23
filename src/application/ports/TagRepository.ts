@@ -5,6 +5,16 @@ export interface Tag {
   readonly name: string;
 }
 
+export interface TagAssignment extends Tag {
+  readonly version: number;
+  readonly archivedAt?: Date;
+}
+
+export interface TagAssignmentMutation {
+  readonly actor: string;
+  readonly expectedVersion?: number;
+}
+
 export interface TaggedEntity {
   readonly kind: TagEntityKind;
   readonly id: string;
@@ -19,22 +29,25 @@ export interface TagRepository {
     accountId: string,
     kind: TagEntityKind,
     entityId: string,
-    listId?: string
-  ): Promise<Tag[]>;
+    listId?: string,
+    archived?: boolean
+  ): Promise<TagAssignment[]>;
   assign(
     accountId: string,
     tagId: string,
     kind: TagEntityKind,
     entityId: string,
-    listId?: string
-  ): Promise<Tag[]>;
+    listId?: string,
+    mutation?: TagAssignmentMutation
+  ): Promise<TagAssignment[]>;
   remove(
     accountId: string,
     tagId: string,
     kind: TagEntityKind,
     entityId: string,
-    listId?: string
-  ): Promise<Tag[]>;
+    listId?: string,
+    mutation?: TagAssignmentMutation
+  ): Promise<TagAssignment[]>;
   explore(
     accountId: string,
     tagId: string,

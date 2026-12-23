@@ -3,7 +3,9 @@ import {
   Loop,
   type LoopPatch,
   type CalendarReferenceAppend,
-  type LoopAppendResult
+  type LoopAppendResult,
+  type LoopReferenceArchive,
+  type ArchivedRelatedRecord
 } from '../../src/domain/Loop.js';
 import type { LoopComment } from '../../src/domain/LoopComment.js';
 
@@ -16,6 +18,7 @@ import {
 
 export class InMemoryLoopRepository implements LoopRepository {
   readonly loops: Loop[] = [];
+  private readonly archivedReferences = new Map<string, ArchivedRelatedRecord[]>();
   readonly comments: { accountId: string; comment: LoopComment }[] = [];
 
   async listComments(accountId: string, loopId: string): Promise<LoopComment[]> {
@@ -103,6 +106,11 @@ export class InMemoryLoopRepository implements LoopRepository {
     if (!loop) throw new LoopNotFoundError();
     return loop;
   }
+  async readReferenceArchive(accountId: string, id: string): Promise<LoopReferenceArchive> {
+    const loop = this.owned(accountId, id);
+    return { version: loop.version, records: this.archivedReferences.get(id) ?? [] };
+  }
+
   private replace(prior: Loop, next: Loop): Loop {
     const visible = (x: Loop): string =>
       JSON.stringify([
@@ -116,6 +124,21 @@ export class InMemoryLoopRepository implements LoopRepository {
       ]);
     if (visible(prior) === visible(next)) return prior;
     const value = new Loop({ ...next, version: prior.version + 1 });
+    const key = ({ kind, recordId }: { kind: string; recordId: string }): string =>
+      JSON.stringify([kind, recordId]);
+    const active = new Set(next.relatedRecords.map(key));
+    const archived = (this.archivedReferences.get(prior.id) ?? []).filter(
+      (entry) => !active.has(key(entry))
+    );
+    archived.push(
+      ...prior.relatedRecords
+        .filter((entry) => !active.has(key(entry)))
+        .map((entry) => ({
+          ...entry,
+          archivedAt: next.updatedAt.toISOString()
+        }))
+    );
+    this.archivedReferences.set(prior.id, archived);
     this.loops[this.loops.indexOf(prior)] = value;
     return value;
   }

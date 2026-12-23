@@ -7,10 +7,12 @@ export type ApplicationErrorCode =
   | 'LOOP_NOT_FOUND'
   | 'LOOP_CLOSED'
   | 'LOOP_VERSION_CONFLICT'
+  | 'TAG_ASSIGNMENT_CONFLICT'
   | 'TASK_LIST_NOT_FOUND'
   | 'TASK_NOT_FOUND'
   | 'TODOIST_NOT_CONNECTED'
   | 'AUTHORIZATION_FORBIDDEN'
+  | 'RELATIONSHIP_WRITES_PAUSED'
   | 'ROUTE_NOT_FOUND'
   | 'UPSTREAM_AUTHENTICATION_FAILED'
   | 'UPSTREAM_RATE_LIMITED'
@@ -58,6 +60,12 @@ export class LoopVersionConflictError extends ApplicationError {
   }
 }
 
+export class TagAssignmentConflictError extends ApplicationError {
+  constructor(message = 'Tag assignment changed; reload before archiving or restoring it.') {
+    super('TAG_ASSIGNMENT_CONFLICT', message, 409);
+  }
+}
+
 export class TaskListNotFoundError extends ApplicationError {
   constructor() {
     super('TASK_LIST_NOT_FOUND', 'The requested task list was not found.', 404);
@@ -101,6 +109,12 @@ export class DestructiveActionNotConfirmedError extends ApplicationError {
 export class ConfigurationError extends ApplicationError {
   constructor(message: string) {
     super('CONFIGURATION_ERROR', message, 500);
+  }
+}
+
+export class RelationshipWritesPausedError extends ApplicationError {
+  constructor() {
+    super('RELATIONSHIP_WRITES_PAUSED', 'Relationship archive and restore are paused.', 503);
   }
 }
 

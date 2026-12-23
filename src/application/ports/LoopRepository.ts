@@ -2,7 +2,8 @@ import type {
   CalendarReferenceAppend,
   Loop,
   LoopAppendResult,
-  LoopPatch
+  LoopPatch,
+  LoopReferenceArchive
 } from '../../domain/Loop.js';
 import type { LoopComment } from '../../domain/LoopComment.js';
 
@@ -19,6 +20,7 @@ export interface LoopRepository {
     status: 'open' | 'closed' | 'all',
     search?: { readonly query: string; readonly limit: number }
   ): Promise<Loop[]>;
+  readReferenceArchive(accountId: string, id: string): Promise<LoopReferenceArchive>;
   save(loop: Loop): Promise<Loop>;
   patch(accountId: string, id: string, sub: string, patch: LoopPatch, now: Date): Promise<Loop>;
   closeLoop(accountId: string, id: string, sub: string, now: Date): Promise<Loop>;

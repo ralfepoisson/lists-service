@@ -6,6 +6,7 @@ import type {
   LoopAppendResult,
   LoopPatch,
   LoopPriority,
+  LoopReferenceArchive,
   RelatedRecord,
   RelatedRecordKind
 } from '../domain/Loop.js';
@@ -122,6 +123,10 @@ export class LoopService {
     const loop = await this.repository.findById(accountId, id);
     if (loop === undefined) throw new LoopNotFoundError();
     return loop;
+  }
+
+  async readReferenceArchive(accountId: string, id: string): Promise<LoopReferenceArchive> {
+    return this.repository.readReferenceArchive(accountId, id);
   }
 
   async update(accountId: string, sub: string, id: string, input: UpdateLoopInput): Promise<Loop> {

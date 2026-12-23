@@ -1,4 +1,11 @@
-import type { Tag, TagEntityKind, TagRepository, TaggedEntity } from './ports/TagRepository.js';
+import type {
+  Tag,
+  TagAssignment,
+  TagAssignmentMutation,
+  TagEntityKind,
+  TagRepository,
+  TaggedEntity
+} from './ports/TagRepository.js';
 import { ValidationError } from '../domain/errors.js';
 
 export class TagService {
@@ -23,10 +30,11 @@ export class TagService {
     accountId: string,
     kind: TagEntityKind,
     entityId: string,
-    listId?: string
-  ): Promise<Tag[]> {
+    listId?: string,
+    archived = false
+  ): Promise<TagAssignment[]> {
     this.identity(kind, entityId, listId);
-    return this.repository.forEntity(accountId, kind, entityId.trim(), listId?.trim());
+    return this.repository.forEntity(accountId, kind, entityId.trim(), listId?.trim(), archived);
   }
 
   assign(
@@ -34,10 +42,19 @@ export class TagService {
     tagId: string,
     kind: TagEntityKind,
     entityId: string,
-    listId?: string
-  ): Promise<Tag[]> {
+    listId?: string,
+    mutation?: TagAssignmentMutation
+  ): Promise<TagAssignment[]> {
     this.identity(kind, entityId, listId);
-    return this.repository.assign(accountId, this.id(tagId), kind, entityId.trim(), listId?.trim());
+    if (mutation?.expectedVersion !== undefined) this.requireVersion(mutation.expectedVersion);
+    return this.repository.assign(
+      accountId,
+      this.id(tagId),
+      kind,
+      entityId.trim(),
+      listId?.trim(),
+      mutation
+    );
   }
 
   remove(
@@ -45,10 +62,19 @@ export class TagService {
     tagId: string,
     kind: TagEntityKind,
     entityId: string,
-    listId?: string
-  ): Promise<Tag[]> {
+    listId?: string,
+    mutation?: TagAssignmentMutation
+  ): Promise<TagAssignment[]> {
     this.identity(kind, entityId, listId);
-    return this.repository.remove(accountId, this.id(tagId), kind, entityId.trim(), listId?.trim());
+    this.requireVersion(mutation?.expectedVersion);
+    return this.repository.remove(
+      accountId,
+      this.id(tagId),
+      kind,
+      entityId.trim(),
+      listId?.trim(),
+      mutation
+    );
   }
 
   explore(
@@ -63,6 +89,11 @@ export class TagService {
     if (!['open', 'closed', 'all'].includes(status))
       throw new ValidationError('status must be open, closed, or all.');
     return this.repository.explore(accountId, this.id(tagId), kind, limit, offset, status);
+  }
+
+  private requireVersion(value: number | undefined): void {
+    if (value === undefined || !Number.isSafeInteger(value) || value < 1)
+      throw new ValidationError('expectedVersion must be a positive integer.');
   }
 
   private page(limit: number, offset: number): void {

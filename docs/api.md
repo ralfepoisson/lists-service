@@ -76,16 +76,32 @@ verified on 2026-07-31.
   Other tenants and missing Loops receive `404`. Closed Loops remain readable,
   but appending returns `409 LOOP_CLOSED`. Comments are Lists-owned, append-only
   PostgreSQL records; they do not add Todoist comments or change source records.
+- `GET /v1/loops/{loopId}/related-records/archive` returns the owned Loop version and
+  its currently archived references with `kind`, `recordId`, original `label` and
+  `archivedAt`. Unlinking through the existing `PATCH` retains the exact link and
+  keeps it out of ordinary Loop reads. To restore it, submit the current active
+  reference list plus the selected archived link in a `PATCH` with the observed
+  `expectedVersion`. Restore on a closed Loop is rejected. Existing Calendar
+  receipt replay never restores an unlinked reference.
 - `GET|POST /v1/tags` searches the authenticated tenant's separate Lists tag
   catalogue or idempotently creates/returns a normalized tag. Query supports
   bounded `query`, `limit` (1-100) and `offset` (0-100000).
-- `GET|POST|DELETE /v1/loops/{loopId}/tags` reads, assigns, or removes one tag
-  on a tenant-owned Loop. Assignment/removal bodies use `tagId` (DELETE uses
-  the `tagId` query parameter).
+- `GET|POST|DELETE /v1/loops/{loopId}/tags` reads or changes a tenant-owned
+  assignment. Active reads return `{id,name,version}`. `GET ?view=archived` returns
+  archived assignments with `archivedAt`. Archive with `DELETE ?tagId=ID&expectedVersion=N`.
+  Restore explicitly with `POST {tagId,expectedVersion:N}` using the archive
+  version. `POST {tagId}` creates or reuses an active assignment. It rejects a
+  previously archived assignment until its exact version is supplied for restore.
+  Mutations return the current active assignments. A stale version returns409.
 - The same `/tags` subresource is available at
   `/v1/task-lists/{listId}/tasks/{taskId}/tags` and `/v1/items/{itemId}/tags`.
-  Task and Shopping assignments are stored as separate Todoist provider IDs;
-  every mutation verifies the item through that tenant's live provider adapter.
+  Existing list and item access checks apply. The mutations change only a Lists-owned
+  tag link. Tag catalogue rows and the exact Todoist task or item are preserved.
+- With `LISTS_RELATIONSHIP_ARCHIVE_WRITES=false` or unset, this same schema-aware
+  image keeps active and archive reads, new attaches and unrelated writes. Archive
+  and restore return503. Deploying a pre-archive image after migrations 008–009
+  would read archived links as active. Roll back within the schema-aware image with
+  archive writes paused and keep the verified backup as a separate recovery source.
 - `GET /v1/tags/{tagId}/loops|tasks|items` returns only the requested entity
   type, hydrates current labels from the authoritative provider/service, and
   supports bounded `limit`/`offset`; Loops accept an explicit `status` filter.

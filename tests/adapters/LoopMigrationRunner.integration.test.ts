@@ -27,7 +27,7 @@ const ownedPool = (): Pool =>
 
 const enabled = process.env['CALENDAR_LOOP_TEST_PG'] === 'local-disposable-schema';
 describe.skipIf(!enabled)('Calendar migration production entrypoint', () => {
-  it('registers007 through the actual bundled CLI, preserving legacy data and checksums on repeat', async () => {
+  it('registers 007 through 009 through the actual bundled CLI, preserving legacy data and checksums on repeat', async () => {
     const schema = `calendar_loop_cli_${randomUUID().replaceAll('-', '')}`;
     const admin = ownedPool();
     const folder = await mkdtemp(join(tmpdir(), 'calendar-loop-cli-'));
@@ -37,9 +37,9 @@ describe.skipIf(!enabled)('Calendar migration production entrypoint', () => {
       created = true;
       const names = (await readdir('migrations')).filter((name) => name.endsWith('.sql')).sort();
       const legacy = names.filter((name) => /^00[1-6]_/.test(name));
-      const added = names.find((name) => name.startsWith('007_'))!;
+      const added = names.filter((name) => /^00[7-9]_/.test(name));
       expect(legacy).toHaveLength(6);
-      expect(added).toBeDefined();
+      expect(added).toHaveLength(3);
       const client = await admin.connect();
       const id = randomUUID();
       let beforeLoop;
@@ -105,30 +105,36 @@ describe.skipIf(!enabled)('Calendar migration production entrypoint', () => {
         (await admin.query(`SELECT to_jsonb(l)-'version' AS value FROM ${schema}.loops l`)).rows
       ).toEqual(beforeLoop);
       expect(
-        (await admin.query(`SELECT to_jsonb(r) AS value FROM ${schema}.loop_related_records r`))
-          .rows
+        (
+          await admin.query(
+            `SELECT to_jsonb(r)-'archived_at' AS value FROM ${schema}.loop_related_records r`
+          )
+        ).rows
       ).toEqual(beforeRefs);
       expect(
         (
           await admin.query(
-            `SELECT * FROM ${schema}.lists_schema_migrations WHERE name<>$1 ORDER BY name`,
+            `SELECT * FROM ${schema}.lists_schema_migrations WHERE name<>ALL($1::text[]) ORDER BY name`,
             [added]
           )
         ).rows
       ).toEqual(beforeMigrations);
-      expect(
-        (
-          await admin.query(`SELECT sha256 FROM ${schema}.lists_schema_migrations WHERE name=$1`, [
-            added
-          ])
-        ).rows
-      ).toEqual([
-        {
-          sha256: createHash('sha256')
-            .update(await readFile(join('migrations', added)))
-            .digest('hex')
-        }
-      ]);
+      const recorded = (
+        await admin.query(
+          `SELECT name,sha256 FROM ${schema}.lists_schema_migrations WHERE name=ANY($1::text[]) ORDER BY name`,
+          [added]
+        )
+      ).rows;
+      expect(recorded).toEqual(
+        await Promise.all(
+          added.map(async (name) => ({
+            name,
+            sha256: createHash('sha256')
+              .update(await readFile(join('migrations', name)))
+              .digest('hex')
+          }))
+        )
+      );
       const allBeforeRepeat = (
         await admin.query(`SELECT * FROM ${schema}.lists_schema_migrations ORDER BY name`)
       ).rows;

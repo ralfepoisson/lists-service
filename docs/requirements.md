@@ -95,6 +95,12 @@ LoopMigrationRunner regression over a legacy001–006 schema. The latter preserv
 old rows/checksums, adds version1, and verifies an unchanged second invocation.
 These tests do not establish canonical migration, deployment or LLM relevance.
 
+Loop reference unlink and Lists tag assignment archive preserve the original
+relationship and record the actor, time and version for each archive/restore.
+Current reads and tag exploration show active relationships. Archived relationships
+require owned reads and an explicit current-version restore. Any Life² mutation
+preserves native provider records and existing Calendar operation receipts.
+
 ## REST contract and security
 
 | ID          | Requirement                                                                                                                                                                                                                                                                                                                            | Acceptance evidence                                                          |

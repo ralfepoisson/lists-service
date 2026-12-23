@@ -10,6 +10,15 @@ export interface RelatedRecord {
   readonly label: string;
 }
 
+export interface ArchivedRelatedRecord extends RelatedRecord {
+  readonly archivedAt: string;
+}
+
+export interface LoopReferenceArchive {
+  readonly version: number;
+  readonly records: readonly ArchivedRelatedRecord[];
+}
+
 export interface LoopAttributes {
   readonly version?: number;
   readonly id: string;

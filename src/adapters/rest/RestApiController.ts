@@ -296,7 +296,7 @@ export class RestApiController {
       request.path.endsWith('/tags')
     ) {
       const tenant = this.requireLife2Principal(principal);
-      return this.routeTags(request, tenant.accountId);
+      return this.routeTags(request, tenant.accountId, tenant.sub);
     }
     if (request.path === '/v1/todoist/connection/authorizations' && request.method === 'POST') {
       this.requireLife2Principal(principal);
@@ -511,7 +511,11 @@ export class RestApiController {
     throw new RouteNotFoundError();
   }
 
-  private async routeTags(request: RestRequest, accountId: string): Promise<RestResponse> {
+  private async routeTags(
+    request: RestRequest,
+    accountId: string,
+    sub: string
+  ): Promise<RestResponse> {
     if (request.path === '/v1/tags' && request.method === 'GET') {
       const query = request.query['query'] ?? '';
       const limit = this.parsePageNumber(request.query['limit'], 50, 100);
@@ -607,7 +611,7 @@ export class RestApiController {
         (entityRoute[2] ?? entityRoute[4] ?? entityRoute[5]) as string
       );
       const listId = entityRoute[3] === undefined ? undefined : decodeURIComponent(entityRoute[3]);
-      return this.routeEntityTags(request, accountId, kind, entityId, listId);
+      return this.routeEntityTags(request, accountId, sub, kind, entityId, listId);
     }
     throw new RouteNotFoundError();
   }
@@ -615,37 +619,52 @@ export class RestApiController {
   private async routeEntityTags(
     request: RestRequest,
     accountId: string,
+    sub: string,
     kind: TagEntityKind,
     entityId: string,
     listId?: string
   ): Promise<RestResponse> {
-    if (request.method === 'POST' || request.method === 'DELETE') {
-      await this.assertTaggableEntity(accountId, kind, entityId, listId);
-    }
     if (request.method === 'POST') {
       const values = this.parseObjectBody(request.body);
-      this.onlyFields(values, ['tagId']);
+      this.onlyFields(values, ['tagId', 'expectedVersion']);
       if (typeof values['tagId'] !== 'string') throw new ValidationError('tagId must be a string.');
+      const expectedVersion = values['expectedVersion'];
+      if (expectedVersion !== undefined && typeof expectedVersion !== 'number')
+        throw new ValidationError('expectedVersion must be a positive integer.');
+      await this.assertTaggableEntity(accountId, kind, entityId, listId);
       return this.success(
         200,
-        await this.tagService.assign(accountId, values['tagId'], kind, entityId, listId),
+        await this.tagService.assign(accountId, values['tagId'], kind, entityId, listId, {
+          actor: sub,
+          ...(expectedVersion === undefined ? {} : { expectedVersion })
+        }),
         request.requestId
       );
     }
     if (request.method === 'DELETE') {
       const tagId = request.query['tagId'];
       if (!tagId) throw new ValidationError('tagId query parameter is required.');
+      const expectedVersion = this.parsePageNumber(request.query['expectedVersion'], 0, 2147483647);
+      if (expectedVersion < 1)
+        throw new ValidationError('expectedVersion must be a positive integer.');
+      await this.assertTaggableEntity(accountId, kind, entityId, listId);
       return this.success(
         200,
-        await this.tagService.remove(accountId, tagId, kind, entityId, listId),
+        await this.tagService.remove(accountId, tagId, kind, entityId, listId, {
+          actor: sub,
+          expectedVersion
+        }),
         request.requestId
       );
     }
     if (request.method === 'GET') {
+      const view = request.query['view'] ?? 'active';
+      if (view !== 'active' && view !== 'archived')
+        throw new ValidationError('view must be active or archived.');
       await this.assertTaggableEntity(accountId, kind, entityId, listId);
       return this.success(
         200,
-        await this.tagService.forEntity(accountId, kind, entityId, listId),
+        await this.tagService.forEntity(accountId, kind, entityId, listId, view === 'archived'),
         request.requestId
       );
     }
@@ -713,10 +732,18 @@ export class RestApiController {
       );
     }
 
-    const loopRoute = /^\/v1\/loops\/([^/]+?)(?:\/(close|comments))?$/u.exec(request.path);
+    const loopRoute =
+      /^\/v1\/loops\/([^/]+?)(?:\/(close|comments|related-records\/archive))?$/u.exec(request.path);
     if (loopRoute === null) throw new RouteNotFoundError();
     const loopId = decodeURIComponent(loopRoute[1] as string);
     const action = loopRoute[2];
+    if (request.method === 'GET' && action === 'related-records/archive') {
+      return this.success(
+        200,
+        await this.loopService.readReferenceArchive(accountId, loopId),
+        request.requestId
+      );
+    }
     if (request.method === 'GET' && action === 'comments') {
       return this.success(
         200,

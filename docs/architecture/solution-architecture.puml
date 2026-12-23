@@ -166,6 +166,9 @@ note right of LoopRepositoryPort
   Calendar first append checks observed version under the lock;
   immutable account/operation/event/Loop intent receipts prevent replay after human unlink.
   Scoped Calendar JWT permits only owned Loop reads and the derived association route.
+  Reference replacement archives missing links and audits archive/restore atomically.
+  Tag assignment versions and events are scoped to the exact tenant and entity.
+  Active reads exclude archived relationships; provider data stays in its own system.
   Source-stage only until migrations, runtime and final acceptance qualify.
 end note
 PrintUseCase --> UseCases : list active items

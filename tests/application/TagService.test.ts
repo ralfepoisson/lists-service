@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { TagService } from '../../src/application/TagService.js';
 import type { TagRepository, TagEntityKind } from '../../src/application/ports/TagRepository.js';
-import type { Tag, TaggedEntity } from '../../src/application/ports/TagRepository.js';
+import type {
+  Tag,
+  TagAssignment,
+  TagAssignmentMutation,
+  TaggedEntity
+} from '../../src/application/ports/TagRepository.js';
 
 class Repository implements TagRepository {
   readonly calls: unknown[][] = [];
@@ -13,15 +18,21 @@ class Repository implements TagRepository {
     this.calls.push(args);
     return { id: 't-1', name: args[1] };
   }
-  async forEntity(...args: [string, TagEntityKind, string, string?]): Promise<Tag[]> {
+  async forEntity(
+    ...args: [string, TagEntityKind, string, string?, boolean?]
+  ): Promise<TagAssignment[]> {
     this.calls.push(args);
     return [];
   }
-  async assign(...args: [string, string, TagEntityKind, string, string?]): Promise<Tag[]> {
+  async assign(
+    ...args: [string, string, TagEntityKind, string, string?, TagAssignmentMutation?]
+  ): Promise<TagAssignment[]> {
     this.calls.push(args);
     return [];
   }
-  async remove(...args: [string, string, TagEntityKind, string, string?]): Promise<Tag[]> {
+  async remove(
+    ...args: [string, string, TagEntityKind, string, string?, TagAssignmentMutation?]
+  ): Promise<TagAssignment[]> {
     this.calls.push(args);
     return [];
   }
@@ -44,7 +55,7 @@ describe('TagService', () => {
     expect(repository.calls).toEqual([
       ['tenant-a', 'Care planning'],
       ['tenant-a', 'plan', 25, 50],
-      ['tenant-a', 't-1', 'task', 'task-2', 'project-1']
+      ['tenant-a', 't-1', 'task', 'task-2', 'project-1', undefined]
     ]);
   });
 

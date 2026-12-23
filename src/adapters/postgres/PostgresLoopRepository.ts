@@ -6,6 +6,7 @@ import {
   LoopClosedError,
   LoopNotFoundError,
   LoopVersionConflictError,
+  RelationshipWritesPausedError,
   ValidationError
 } from '../../domain/errors.js';
 import {
@@ -14,6 +15,7 @@ import {
   type LoopAppendResult,
   type LoopPatch,
   type LoopPriority,
+  type LoopReferenceArchive,
   type LoopStatus,
   type RelatedRecord
 } from '../../domain/Loop.js';
@@ -52,11 +54,14 @@ interface AppendReceipt {
 }
 const columns = `l.*,l.due_date::text AS due_date,
   COALESCE((SELECT jsonb_agg(jsonb_build_object('kind',r.record_kind,'recordId',r.record_id,'label',r.label) ORDER BY r.ordinal)
-    FROM loop_related_records r WHERE r.loop_id=l.id),'[]'::jsonb) AS related_records`;
+    FROM loop_related_records r WHERE r.loop_id=l.id AND r.archived_at IS NULL),'[]'::jsonb) AS related_records`;
 
 export class PostgresLoopRepository implements LoopRepository {
   private readonly pool: Pool;
-  constructor(databaseUrl: string) {
+  constructor(
+    databaseUrl: string,
+    private readonly relationshipArchiveWrites = false
+  ) {
     this.pool = new Pool({ connectionString: databaseUrl });
   }
   async close(): Promise<void> {
@@ -120,6 +125,19 @@ export class PostgresLoopRepository implements LoopRepository {
   async findById(accountId: string, id: string): Promise<Loop | undefined> {
     return this.snapshot(this.pool, accountId, id);
   }
+  async readReferenceArchive(accountId: string, id: string): Promise<LoopReferenceArchive> {
+    const result = await this.pool.query<LoopReferenceArchive>(
+      `SELECT l.version,COALESCE((SELECT jsonb_agg(
+          jsonb_build_object('kind',r.record_kind,'recordId',r.record_id,'label',r.label,'archivedAt',r.archived_at)
+          ORDER BY r.archived_at DESC,r.record_kind,r.record_id
+        ) FROM loop_related_records r WHERE r.loop_id=l.id AND r.archived_at IS NOT NULL),'[]'::jsonb) AS records
+       FROM loops l WHERE l.account_id=$1 AND l.id=$2`,
+      [accountId, id]
+    );
+    const archive = result.rows[0];
+    if (!archive) throw new LoopNotFoundError();
+    return archive;
+  }
   async list(
     accountId: string,
     status: 'open' | 'closed' | 'all',
@@ -173,18 +191,59 @@ export class PostgresLoopRepository implements LoopRepository {
     );
     return result.rowCount === 1;
   }
-  private async replace(client: PoolClient, loop: Loop): Promise<void> {
-    await client.query('DELETE FROM loop_related_records WHERE loop_id=$1', [loop.id]);
-    for (const [ordinal, record] of loop.relatedRecords.entries())
-      await client.query(
-        'INSERT INTO loop_related_records(loop_id,record_kind,record_id,label,ordinal) VALUES($1,$2,$3,$4,$5)',
-        [loop.id, record.kind, record.recordId, record.label, ordinal]
-      );
+  private async writeReferences(
+    client: PoolClient,
+    loop: Loop,
+    version: number,
+    actor: string,
+    now: Date
+  ): Promise<void> {
+    const desired = loop.relatedRecords.map((record, ordinal) => ({
+      record_kind: record.kind,
+      record_id: record.recordId,
+      label: record.label,
+      ordinal
+    }));
+    const args = [loop.id, JSON.stringify(desired), version, actor, now];
+    const incoming =
+      'jsonb_to_recordset($2::jsonb) AS d(record_kind text, record_id text, label text, ordinal smallint)';
+    const archived = await client.query(
+      `WITH archived AS (
+        UPDATE loop_related_records r SET archived_at=$5
+        WHERE r.loop_id=$1 AND r.archived_at IS NULL AND NOT EXISTS (
+          SELECT 1 FROM ${incoming} WHERE d.record_kind=r.record_kind AND d.record_id=r.record_id
+        ) RETURNING r.*
+      ) INSERT INTO loop_reference_lifecycle_events
+          (loop_id,record_kind,record_id,loop_version,action,label,ordinal,actor_sub,occurred_at)
+        SELECT loop_id,record_kind,record_id,$3,'archive',label,ordinal,$4,$5 FROM archived`,
+      args
+    );
+    const restored = await client.query(
+      `INSERT INTO loop_reference_lifecycle_events
+         (loop_id,record_kind,record_id,loop_version,action,label,ordinal,actor_sub,occurred_at)
+       SELECT r.loop_id,r.record_kind,r.record_id,$3,'restore',r.label,r.ordinal,$4,$5
+       FROM loop_related_records r JOIN ${incoming}
+         ON d.record_kind=r.record_kind AND d.record_id=r.record_id
+       WHERE r.loop_id=$1 AND r.archived_at IS NOT NULL`,
+      args
+    );
+    if (!this.relationshipArchiveWrites && (archived.rowCount || restored.rowCount))
+      throw new RelationshipWritesPausedError();
+    await client.query(
+      `INSERT INTO loop_related_records(loop_id,record_kind,record_id,label,ordinal)
+        SELECT $1,d.record_kind,d.record_id,d.label,d.ordinal FROM ${incoming}
+        ON CONFLICT(loop_id,record_kind,record_id) DO UPDATE
+          SET label=EXCLUDED.label,ordinal=EXCLUDED.ordinal,archived_at=NULL
+        WHERE loop_related_records.label IS DISTINCT FROM EXCLUDED.label
+           OR loop_related_records.ordinal IS DISTINCT FROM EXCLUDED.ordinal
+           OR loop_related_records.archived_at IS NOT NULL`,
+      args.slice(0, 2)
+    );
   }
   async create(loop: Loop): Promise<Loop> {
     return this.transaction(async (client) => {
       await this.insert(client, loop);
-      await this.replace(client, loop);
+      await this.writeReferences(client, loop, loop.version, loop.updatedBySub, loop.updatedAt);
       return (await this.snapshot(client, loop.accountId, loop.id))!;
     });
   }
@@ -198,7 +257,7 @@ export class PostgresLoopRepository implements LoopRepository {
     return this.transaction(async (client) => {
       const created = await this.insert(client, loop, true);
       if (created) {
-        await this.replace(client, loop);
+        await this.writeReferences(client, loop, loop.version, loop.updatedBySub, loop.updatedAt);
         return { loop: (await this.snapshot(client, accountId, loop.id))!, created };
       }
       const row = await client.query<{ id: string }>(
@@ -272,7 +331,7 @@ export class PostgresLoopRepository implements LoopRepository {
       ]
     );
     if (!this.sameReferences(prior.relatedRecords, next.relatedRecords))
-      await this.replace(client, next);
+      await this.writeReferences(client, next, prior.version + 1, sub, now);
     return (await this.snapshot(client, prior.accountId, prior.id))!;
   }
   async patch(
@@ -418,7 +477,10 @@ export class PostgresLoopRepository implements LoopRepository {
   }
   async isReady(): Promise<boolean> {
     try {
-      await this.pool.query('SELECT 1');
+      await this.pool.query(`SELECT r.archived_at,t.version,t.archived_at
+        FROM loop_related_records r CROSS JOIN lists_tag_assignments t
+        CROSS JOIN loop_reference_lifecycle_events le CROSS JOIN lists_tag_assignment_events te
+        LIMIT 0`);
       return true;
     } catch {
       return false;

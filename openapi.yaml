@@ -508,12 +508,16 @@ paths:
     get:
       operationId: listLoopTags
       tags: [Tags]
+      parameters: [{ $ref: '#/components/parameters/TagAssignmentView' }]
       responses:
         '200':
           {
             description: Tags assigned to the tenant Loop.,
             content:
-              { application/json: { schema: { $ref: '#/components/schemas/TagListResponse' } } }
+              {
+                application/json:
+                  { schema: { $ref: '#/components/schemas/TagAssignmentsResponse' } }
+              }
           }
         '404': { $ref: '#/components/responses/NotFound' }
     post:
@@ -530,7 +534,10 @@ paths:
           {
             description: Current Loop assignments.,
             content:
-              { application/json: { schema: { $ref: '#/components/schemas/TagListResponse' } } }
+              {
+                application/json:
+                  { schema: { $ref: '#/components/schemas/TagAssignmentsResponse' } }
+              }
           }
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -538,13 +545,19 @@ paths:
       operationId: removeLoopTag
       tags: [Tags]
       parameters:
-        [{ name: tagId, in: query, required: true, schema: { type: string, format: uuid } }]
+        [
+          { name: tagId, in: query, required: true, schema: { type: string, format: uuid } },
+          { $ref: '#/components/parameters/TagExpectedVersion' }
+        ]
       responses:
         '200':
           {
             description: Current Loop assignments after removal.,
             content:
-              { application/json: { schema: { $ref: '#/components/schemas/TagListResponse' } } }
+              {
+                application/json:
+                  { schema: { $ref: '#/components/schemas/TagAssignmentsResponse' } }
+              }
           }
   /v1/task-lists/{listId}/tasks/{taskId}/tags:
     parameters:
@@ -554,13 +567,17 @@ paths:
       {
         operationId: listTaskTags,
         tags: [Tags],
+        parameters: [{ $ref: '#/components/parameters/TagAssignmentView' }],
         responses:
           {
             '200':
               {
                 description: Current task tag assignments.,
                 content:
-                  { application/json: { schema: { $ref: '#/components/schemas/TagListResponse' } } }
+                  {
+                    application/json:
+                      { schema: { $ref: '#/components/schemas/TagAssignmentsResponse' } }
+                  }
               }
           }
       }
@@ -582,7 +599,10 @@ paths:
               {
                 description: Current task tag assignments.,
                 content:
-                  { application/json: { schema: { $ref: '#/components/schemas/TagListResponse' } } }
+                  {
+                    application/json:
+                      { schema: { $ref: '#/components/schemas/TagAssignmentsResponse' } }
+                  }
               },
             '400': { $ref: '#/components/responses/ValidationError' }
           }
@@ -592,14 +612,20 @@ paths:
         operationId: removeTaskTag,
         tags: [Tags],
         parameters:
-          [{ name: tagId, in: query, required: true, schema: { type: string, format: uuid } }],
+          [
+            { name: tagId, in: query, required: true, schema: { type: string, format: uuid } },
+            { $ref: '#/components/parameters/TagExpectedVersion' }
+          ],
         responses:
           {
             '200':
               {
                 description: Current task tag assignments.,
                 content:
-                  { application/json: { schema: { $ref: '#/components/schemas/TagListResponse' } } }
+                  {
+                    application/json:
+                      { schema: { $ref: '#/components/schemas/TagAssignmentsResponse' } }
+                  }
               }
           }
       }
@@ -609,13 +635,17 @@ paths:
       {
         operationId: listItemTags,
         tags: [Tags],
+        parameters: [{ $ref: '#/components/parameters/TagAssignmentView' }],
         responses:
           {
             '200':
               {
                 description: Current item tag assignments.,
                 content:
-                  { application/json: { schema: { $ref: '#/components/schemas/TagListResponse' } } }
+                  {
+                    application/json:
+                      { schema: { $ref: '#/components/schemas/TagAssignmentsResponse' } }
+                  }
               }
           }
       }
@@ -637,7 +667,10 @@ paths:
               {
                 description: Current item tag assignments.,
                 content:
-                  { application/json: { schema: { $ref: '#/components/schemas/TagListResponse' } } }
+                  {
+                    application/json:
+                      { schema: { $ref: '#/components/schemas/TagAssignmentsResponse' } }
+                  }
               },
             '400': { $ref: '#/components/responses/ValidationError' }
           }
@@ -647,14 +680,20 @@ paths:
         operationId: removeItemTag,
         tags: [Tags],
         parameters:
-          [{ name: tagId, in: query, required: true, schema: { type: string, format: uuid } }],
+          [
+            { name: tagId, in: query, required: true, schema: { type: string, format: uuid } },
+            { $ref: '#/components/parameters/TagExpectedVersion' }
+          ],
         responses:
           {
             '200':
               {
                 description: Current item tag assignments.,
                 content:
-                  { application/json: { schema: { $ref: '#/components/schemas/TagListResponse' } } }
+                  {
+                    application/json:
+                      { schema: { $ref: '#/components/schemas/TagAssignmentsResponse' } }
+                  }
               }
           }
       }
@@ -769,6 +808,18 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/AuthenticationRequired' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/loops/{loopId}/related-records/archive:
+    parameters: [{ $ref: '#/components/parameters/LoopId' }]
+    get:
+      operationId: readLoopReferenceArchive
+      tags: [Loops]
+      responses:
+        '200':
+          description: The current Loop version and its archived references.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoopReferenceArchiveResponse' }
         '404': { $ref: '#/components/responses/NotFound' }
   /v1/loops/{loopId}/comments:
     parameters:
@@ -1062,6 +1113,15 @@ components:
       bearerFormat: opaque-or-Life2-JWT
       description: Account-bound opaque automation token or verified Life2 JWT.
   parameters:
+    TagExpectedVersion:
+      name: expectedVersion
+      in: query
+      required: true
+      schema: { type: integer, minimum: 1 }
+    TagAssignmentView:
+      name: view
+      in: query
+      schema: { type: string, enum: [active, archived], default: active }
     LoopId:
       name: loopId
       in: path
@@ -1153,6 +1213,49 @@ components:
       required: [tagId]
       properties:
         tagId: { type: string, format: uuid }
+        expectedVersion:
+          type: integer
+          minimum: 1
+          description: Include the observed archived assignment version for explicit restore.
+    TagAssignmentsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required: [id, name, version]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              version: { type: integer, minimum: 1 }
+              archivedAt: { type: string, format: date-time }
+        meta: { $ref: '#/components/schemas/Meta' }
+    LoopReferenceArchiveResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [version, records]
+          properties:
+            version: { type: integer, minimum: 1 }
+            records:
+              type: array
+              items:
+                type: object
+                required: [kind, recordId, label, archivedAt]
+                properties:
+                  kind:
+                    {
+                      type: string,
+                      enum: [task, appointment, email, document, entity, asset, other]
+                    }
+                  recordId: { type: string }
+                  label: { type: string }
+                  archivedAt: { type: string, format: date-time }
+        meta: { $ref: '#/components/schemas/Meta' }
     TagListResponse:
       type: object
       required: [data, meta]

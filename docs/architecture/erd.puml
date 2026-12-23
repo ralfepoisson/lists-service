@@ -117,6 +117,7 @@ entity "Loop related record" as LoopReference {
   --
   label : source-faithful display label
   ordinal : small integer
+  archivedAt : timestamptz [0..1]
 }
 
 entity "Lists tag catalogue" as Tag {
@@ -135,6 +136,23 @@ entity "Lists tag assignment" as TagAssignment {
   * provider : lists | todoist
   * listId : provider project identifier [empty except task]
   * entityId : provider or Loop identifier
+  version : positive integer
+  archivedAt : timestamptz [0..1]
+}
+
+entity "Loop reference lifecycle event" as LoopReferenceEvent {
+  * loopId, recordKind, recordId
+  * loopVersion : integer
+  action : archive | restore
+  label, ordinal : prior reference values
+  actorSub, occurredAt
+}
+
+entity "Tag assignment lifecycle event" as TagAssignmentEvent {
+  * accountId, tagId, entityKind, listId, entityId
+  * assignmentVersion : integer
+  action : archive | restore
+  actorSub, occurredAt
 }
 
 entity "Lists schema migration" as Migration {
@@ -154,6 +172,10 @@ Loop ||--o{ LoopReference : brings together record references
 Loop ||--o{ LoopComment : tenant + Loop composite FK; append only
 Migration ..> LoopComment : 004_loop_comments.sql creates
 Tag ||--o{ TagAssignment : classifies
+TagAssignment ||--o{ TagAssignmentEvent : append-only transitions
+Loop ||--o{ LoopReferenceEvent : exact relationship transitions
+Migration ..> LoopReferenceEvent : 008 adds archive and audit
+Migration ..> TagAssignmentEvent : 009 adds assignment version and audit
 Loop ||..o{ TagAssignment : Lists-owned UUID
 Item ||..o{ TagAssignment : tenant + Todoist task identity
 Migration ..> Loop : 001_loops.sql creates

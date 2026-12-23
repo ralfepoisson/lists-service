@@ -14,7 +14,8 @@ export class AppConfig {
     readonly completedLookbackDays: number,
     readonly secretProvider: 'aws' | 'file',
     readonly databaseUrl: string | undefined,
-    readonly todoistConnectionKeySecretArn: string | undefined
+    readonly todoistConnectionKeySecretArn: string | undefined,
+    readonly relationshipArchiveWrites: boolean
   ) {}
 
   static fromRestEnvironment(environment: Environment): AppConfig {
@@ -89,6 +90,9 @@ export class AppConfig {
     const todoistApiBaseUrl =
       this.optionalValue(environment, 'TODOIST_API_BASE_URL') ?? 'https://api.todoist.com/api/v1';
     const secretProvider = this.parseSecretProvider(environment['SECRET_PROVIDER']);
+    const relationshipArchiveWrites = environment['LISTS_RELATIONSHIP_ARCHIVE_WRITES'] ?? 'false';
+    if (relationshipArchiveWrites !== 'true' && relationshipArchiveWrites !== 'false')
+      throw new ConfigurationError('LISTS_RELATIONSHIP_ARCHIVE_WRITES must be true or false.');
     const databaseUrl =
       channel === 'rest'
         ? this.requireValue(environment, 'DATABASE_URL')
@@ -105,7 +109,8 @@ export class AppConfig {
       completedLookbackDays,
       secretProvider,
       databaseUrl,
-      this.optionalValue(environment, 'TODOIST_CONNECTION_KEY_SECRET_ARN')
+      this.optionalValue(environment, 'TODOIST_CONNECTION_KEY_SECRET_ARN'),
+      relationshipArchiveWrites === 'true'
     );
   }
 

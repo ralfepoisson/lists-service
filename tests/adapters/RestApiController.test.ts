@@ -377,12 +377,41 @@ describe('RestApiController', () => {
       (await request('POST', '/v1/task-lists/list-2/tasks/task-1/tags', { tagId: tag.id }))
         .statusCode
     ).toBe(400);
-    await request('DELETE', '/v1/task-lists/list-1/tasks/task-1/tags', undefined, {
-      tagId: tag.id
-    });
+    expect(
+      (
+        await request('DELETE', '/v1/task-lists/list-1/tasks/task-1/tags', undefined, {
+          tagId: tag.id
+        })
+      ).statusCode
+    ).toBe(400);
+    expect(
+      (
+        await request('DELETE', '/v1/task-lists/list-1/tasks/task-1/tags', undefined, {
+          tagId: tag.id,
+          expectedVersion: '1'
+        })
+      ).statusCode
+    ).toBe(200);
     expect(
       JSON.parse((await request('GET', '/v1/task-lists/list-1/tasks/task-1/tags')).body).data
     ).toEqual([]);
+    const archived = JSON.parse(
+      (
+        await request('GET', '/v1/task-lists/list-1/tasks/task-1/tags', undefined, {
+          view: 'archived'
+        })
+      ).body
+    ).data;
+    expect(archived).toEqual([{ ...tag, version: 2, archivedAt: expect.any(String) }]);
+    expect(
+      (await request('POST', '/v1/task-lists/list-1/tasks/task-1/tags', { tagId: tag.id }))
+        .statusCode
+    ).toBe(409);
+    const restored = await request('POST', '/v1/task-lists/list-1/tasks/task-1/tags', {
+      tagId: tag.id,
+      expectedVersion: 2
+    });
+    expect(JSON.parse(restored.body).data).toEqual([{ ...tag, version: 3 }]);
     expect(JSON.parse((await request('GET', '/v1/tags')).body).data).toHaveLength(1);
   });
 

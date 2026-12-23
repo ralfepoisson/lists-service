@@ -196,7 +196,8 @@ export class PostgresLoopRepository implements LoopRepository {
     loop: Loop,
     version: number,
     actor: string,
-    now: Date
+    now: Date,
+    restoreArchived = false
   ): Promise<void> {
     const desired = loop.relatedRecords.map((record, ordinal) => ({
       record_kind: record.kind,
@@ -229,6 +230,10 @@ export class PostgresLoopRepository implements LoopRepository {
     );
     if (!this.relationshipArchiveWrites && (archived.rowCount || restored.rowCount))
       throw new RelationshipWritesPausedError();
+    if (restored.rowCount && !restoreArchived)
+      throw new LoopVersionConflictError(
+        'This link was archived. Restore it explicitly in the Loop.'
+      );
     await client.query(
       `INSERT INTO loop_related_records(loop_id,record_kind,record_id,label,ordinal)
         SELECT $1,d.record_kind,d.record_id,d.label,d.ordinal FROM ${incoming}
@@ -267,10 +272,25 @@ export class PostgresLoopRepository implements LoopRepository {
       const id = row.rows[0]?.id;
       if (!id) throw new LoopNotFoundError();
       const existing = await this.locked(client, accountId, id);
-      const additions = loop.relatedRecords.filter(
+      const requested = loop.relatedRecords.filter(
         (record) =>
           !existing.relatedRecords.some(
-            (r) => r.kind === record.kind && r.recordId === record.recordId
+            (active) => active.kind === record.kind && active.recordId === record.recordId
+          )
+      );
+      const archived =
+        requested.length === 0
+          ? []
+          : (
+              await client.query<{ record_kind: string; record_id: string }>(
+                'SELECT record_kind,record_id FROM loop_related_records WHERE loop_id=$1 AND archived_at IS NOT NULL',
+                [id]
+              )
+            ).rows;
+      const additions = requested.filter(
+        (record) =>
+          !archived.some(
+            (entry) => entry.record_kind === record.kind && entry.record_id === record.recordId
           )
       );
       if (additions.length) {
@@ -310,7 +330,8 @@ export class PostgresLoopRepository implements LoopRepository {
     prior: Loop,
     next: Loop,
     sub: string,
-    now: Date
+    now: Date,
+    restoreArchived = false
   ): Promise<Loop> {
     if (this.equalVisible(prior, next)) return prior;
     await client.query(
@@ -331,7 +352,7 @@ export class PostgresLoopRepository implements LoopRepository {
       ]
     );
     if (!this.sameReferences(prior.relatedRecords, next.relatedRecords))
-      await this.writeReferences(client, next, prior.version + 1, sub, now);
+      await this.writeReferences(client, next, prior.version + 1, sub, now, restoreArchived);
     return (await this.snapshot(client, prior.accountId, prior.id))!;
   }
   async patch(
@@ -356,7 +377,7 @@ export class PostgresLoopRepository implements LoopRepository {
           patch.description === null ? undefined : (patch.description ?? prior.description),
         dueDate: patch.dueDate === null ? undefined : (patch.dueDate ?? prior.dueDate)
       });
-      return this.persist(client, prior, next, sub, now);
+      return this.persist(client, prior, next, sub, now, patch.relatedRecords !== undefined);
     });
   }
   async save(loop: Loop): Promise<Loop> {

@@ -521,6 +521,34 @@ describe.skipIf(process.env['CALENDAR_LOOP_TEST_PG'] !== 'local-disposable-schem
         ).toEqual(before.rows);
       }));
 
+    it('a repeated seed leaves an explicitly detached link archived while adding a different link', async () =>
+      isolated(async (c) => {
+        const original = { kind: 'task' as const, recordId: 'original', label: 'Original' };
+        const sibling = { kind: 'document' as const, recordId: 'new', label: 'New addition' };
+        const seed = {
+          seedKey: 'seed',
+          title: 'Seed fixture',
+          description: 'Preserved',
+          outcome: 'Done'
+        };
+        const created = await c.service.createSeeded('owner', 'agent', {
+          ...seed,
+          relatedRecords: [original]
+        });
+        await c.service.update('owner', 'human', created.loop.id, {
+          expectedVersion: created.loop.version,
+          relatedRecords: []
+        });
+        const replay = await c.service.createSeeded('owner', 'agent', {
+          ...seed,
+          relatedRecords: [original, sibling]
+        });
+        expect(replay.loop.relatedRecords).toEqual([sibling]);
+        expect((await c.repository.readReferenceArchive('owner', created.loop.id)).records).toEqual(
+          [{ ...original, archivedAt: expect.any(String) }]
+        );
+      }));
+
     it('bumps versions for actual seeded-reference and comment mutations while preserving seed scalars', async () =>
       isolated(async (c) => {
         const original = await c.service.createSeeded('owner', 'author', {
@@ -670,6 +698,13 @@ describe.skipIf(process.env['CALENDAR_LOOP_TEST_PG'] !== 'local-disposable-schem
           relatedRecords: [],
           expectedVersion: 3
         });
+        await expect(
+          c.service.appendReference('owner', 'agent', loop.id, {
+            ...fresh,
+            operationId: randomUUID(),
+            expectedVersion: 4
+          })
+        ).rejects.toMatchObject({ httpStatus: 409 });
         await c.service.close('owner', 'human', loop.id, true);
         const replay = await c.service.appendReference('owner', 'agent', loop.id, fresh);
         expect(replay).toMatchObject({

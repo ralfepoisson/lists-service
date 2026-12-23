@@ -82,7 +82,9 @@ verified on 2026-07-31.
   keeps it out of ordinary Loop reads. To restore it, submit the current active
   reference list plus the selected archived link in a `PATCH` with the observed
   `expectedVersion`. Restore on a closed Loop is rejected. Existing Calendar
-  receipt replay never restores an unlinked reference.
+  receipt replay never restores an unlinked reference. A new Calendar append
+  operation for an archived link also requires explicit restore in the Loop.
+  Re-running a seed skips its archived links and can still add different links.
 - `GET|POST /v1/tags` searches the authenticated tenant's separate Lists tag
   catalogue or idempotently creates/returns a normalized tag. Query supports
   bounded `query`, `limit` (1-100) and `offset` (0-100000).

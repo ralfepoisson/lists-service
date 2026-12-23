@@ -10,7 +10,17 @@ RUN npm run build
 
 FROM node:24.22.2-bookworm-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf383b1920c AS runtime
 RUN apt-get -o Acquire::Retries=0 update \
-    && apt-get -o Acquire::Retries=0 install --yes --no-install-recommends --only-upgrade apt=2.6.2 libapt-pkg6.0=2.6.2 \
+    && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=0 install --yes --no-install-recommends --only-upgrade \
+        apt=2.6.2 libapt-pkg6.0=2.6.2 \
+        libc-bin=2.36-9+deb12u15 libc6=2.36-9+deb12u15 \
+        libpam-modules=1.5.2-6+deb12u3 libpam-modules-bin=1.5.2-6+deb12u3 \
+        libpam-runtime=1.5.2-6+deb12u3 libpam0g=1.5.2-6+deb12u3 \
+        login=1:4.13.1+dfsg1-0+deb12u1 passwd=1:4.13.1+dfsg1-0+deb12u1 \
+        bsdutils=1:2.38.1-5+deb12u4 libblkid1=2.38.1-5+deb12u4 \
+        libmount1=2.38.1-5+deb12u4 libsmartcols1=2.38.1-5+deb12u4 \
+        libuuid1=2.38.1-5+deb12u4 mount=2.38.1-5+deb12u4 \
+        util-linux=2.38.1-5+deb12u4 util-linux-extra=2.38.1-5+deb12u4 \
+        zlib1g=1:1.2.13.dfsg-1+deb12u1 \
     && rm -rf /var/lib/apt/lists/*
 ARG COMPONENT_VERSION=0.13.0
 ARG LIFE2_RELEASE_REVISION=development

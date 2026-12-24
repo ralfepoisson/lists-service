@@ -179,6 +179,12 @@ ShoppingRepository ..|> RepositoryPort
 TaskListRepository ..|> RepositoryPort
 LoopDatabase ..|> LoopRepositoryPort
 ShoppingRepository --> TodoistClient
+note right of TaskListRepository
+  Live section discovery validates tenant-visible project first.
+  Optional task section filter validates active section membership,
+  then intersects status/tasks; stale or cross-project IDs fail404.
+  Sections are provider-owned; no local persistence is added.
+end note
 TaskListRepository --> TodoistClient
 ProjectResolver --> TodoistClient
 ProjectResolver --> ShoppingRepository : injects Shopping project ID

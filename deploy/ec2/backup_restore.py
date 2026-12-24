@@ -151,12 +151,20 @@ def perform_backup_restore(
                 bin_dir / "dropdb", ["--if-exists", scratch], user=restore_user,
                 password=restore_password, host=host, port=port,
             )
+            absent = _run(
+                bin_dir / "psql", ["-XqAt", "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-c",
+                    "SELECT count(*) FROM pg_database WHERE datname='" + scratch + "'"],
+                user=restore_user, password=restore_password, host=host, port=port,
+            ).stdout.strip()
+            if absent != b"0":
+                raise BackupRestoreError("scratch restore database cleanup is not proven")
     checksum = hashlib.sha256(backup_path.read_bytes()).hexdigest()
     return {
         "source_counts": source_counts,
         "restored_counts": restored_counts,
         "schema_table_count": source_tables,
         "sha256": checksum,
+        "scratch_cleanup_verified": True,
     }
 
 

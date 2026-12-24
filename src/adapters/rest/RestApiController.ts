@@ -435,13 +435,22 @@ export class RestApiController {
       return this.success(201, list, request.requestId);
     }
 
+    const sectionsRoute = /^\/v1\/task-lists\/([^/]+)\/sections$/u.exec(request.path);
+    if (sectionsRoute !== null && request.method === 'GET') {
+      const sections = await taskListService.listSections(
+        decodeURIComponent(sectionsRoute[1] as string)
+      );
+      return this.success(200, sections, request.requestId, { count: sections.length });
+    }
+
     const tasksRoute = /^\/v1\/task-lists\/([^/]+)\/tasks$/u.exec(request.path);
     if (tasksRoute !== null) {
       const listId = decodeURIComponent(tasksRoute[1] as string);
       if (request.method === 'GET') {
         const tasks = await taskListService.listTasks(
           listId,
-          this.parseStatus(request.query['status'])
+          this.parseStatus(request.query['status']),
+          request.query['sectionId']
         );
         return this.success(200, tasks, request.requestId, { count: tasks.length });
       }

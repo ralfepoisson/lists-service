@@ -3,6 +3,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'deploy/ec2'))
@@ -23,6 +24,7 @@ class RehearsalTest(unittest.TestCase):
                 if binary.name == 'pg_dump':
                     import os
                     os.write(kwargs['stdout'], b'PGDMPtest')
+                return SimpleNamespace(stdout=b'0\n')
             def rehearse(database):
                 self.assertTrue(database.startswith('lists_restore_'))
                 raise RuntimeError('rehearsal rejected')
@@ -36,6 +38,10 @@ class RehearsalTest(unittest.TestCase):
                         restore_password='unit', backup_path=root / 'backup.dump', bin_dir=root,
                         rehearsal=rehearse,
                     )
-            self.assertEqual(calls[-1][0], 'dropdb')
-            self.assertTrue(calls[-1][1][-1].startswith('lists_restore_'))
-            self.assertNotEqual(calls[-1][1][-1], 'lists_service')
+            self.assertEqual(calls[-2][0], 'dropdb')
+            self.assertTrue(calls[-2][1][-1].startswith('lists_restore_'))
+            self.assertNotEqual(calls[-2][1][-1], 'lists_service')
+            self.assertEqual(calls[-1][0], 'psql')
+            self.assertIn(calls[-2][1][-1], calls[-1][1][-1])
+            self.assertIn('FROM pg_database', calls[-1][1][-1])
+            self.assertEqual(calls[-1][1][calls[-1][1].index('-d') + 1], 'postgres')

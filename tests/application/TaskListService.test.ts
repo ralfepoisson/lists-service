@@ -38,6 +38,10 @@ class InMemoryTaskListRepository implements TaskListRepository {
     this.archivedIds.push(listId);
   }
 
+  async listSections(listId: string): Promise<Array<{ id: string; listId: string; name: string }>> {
+    return listId === 'list-1' ? [{ id: 'waiting', listId, name: 'Waiting' }] : [];
+  }
+
   async listTasks(listId: string, status: TaskStatus): Promise<TaskListTask[]> {
     return this.tasks.filter(
       (task) =>
@@ -87,6 +91,21 @@ class InMemoryTaskListRepository implements TaskListRepository {
 }
 
 describe('TaskListService', () => {
+  it('validates section IDs before provider work and preserves absent-filter compatibility', async () => {
+    const repository = new InMemoryTaskListRepository();
+    const service = new TaskListService(repository);
+    await expect(service.listTasks('list-1', 'active', ' ')).rejects.toBeInstanceOf(
+      ValidationError
+    );
+    await expect(service.listTasks('list-1', 'active', 'tmp-section')).rejects.toBeInstanceOf(
+      ValidationError
+    );
+    expect(await service.listSections('list-1')).toEqual([
+      { id: 'waiting', listId: 'list-1', name: 'Waiting' }
+    ]);
+    expect(await service.listTasks('list-1')).toHaveLength(2);
+  });
+
   it('creates a trimmed named task list', async () => {
     const repository = new InMemoryTaskListRepository();
     const service = new TaskListService(repository);

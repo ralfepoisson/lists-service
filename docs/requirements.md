@@ -190,3 +190,11 @@ not claim real-provider or deployed acceptance.
 Implementation: migration006/application manager/Postgres adapter/REST composition.
 Evidence: focused REST/crypto/dynamic-token tests and disposable PostgreSQL suite;
 real provider credential replacement/disconnection intentionally not exercised.
+
+## Dashboard Task List section reads
+
+The service must discover real active sections for any tenant-visible project,
+reject unauthorized project access, and filter tasks only by a section currently
+belonging to that project. Missing/stale/cross-project sections fail404; provider
+failures are not empty results. Existing no-section clients keep all-section
+behavior and priority projection. No provider data or Lists persistence changes.

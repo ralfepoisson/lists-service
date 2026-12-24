@@ -662,7 +662,7 @@ describe('RestApiController', () => {
       expect(JSON.parse(response.body)).toEqual({
         schemaVersion: 1,
         component: 'lists-service',
-        version: '0.13.0',
+        version: '0.14.0',
         revision: 'lists-test-revision'
       });
     } finally {
@@ -829,6 +829,45 @@ describe('RestApiController', () => {
       meta: { requestId: 'request-1' }
     });
     expect(fixture.requestedTenantIds).toEqual(['account-123']);
+  });
+
+  it('reads sections using the authenticated tenant and rejects automation or anonymous access', async () => {
+    const fixture = new RestControllerFixture();
+    const path = '/v1/task-lists/list-1/sections';
+    for (const token of ['rest-secret', '']) {
+      const denied = await fixture.controller.handle(
+        fixture.request({ path, headers: { authorization: `Bearer ${token}` } })
+      );
+      expect(denied.statusCode).toBe(token ? 403 : 401);
+    }
+    expect(fixture.requestedTenantIds).toEqual([]);
+    const response = await fixture.controller.handle(
+      fixture.request({ path, headers: { authorization: 'Bearer life2-tenant' } })
+    );
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body).data).toEqual([
+      { id: 'waiting', listId: 'list-1', name: 'Waiting' }
+    ]);
+    expect(fixture.requestedTenantIds).toEqual(['account-123']);
+  });
+
+  it('passes section filtering to the authenticated tenant service', async () => {
+    const fixture = new RestControllerFixture();
+    const path = '/v1/task-lists/list-1/tasks';
+    const calls: unknown[] = [];
+    fixture.taskListService.listTasks = async (...args): Promise<[]> => {
+      calls.push(args);
+      return [];
+    };
+    const response = await fixture.controller.handle(
+      fixture.request({
+        path,
+        query: { sectionId: 'waiting' },
+        headers: { authorization: 'Bearer life2-tenant' }
+      })
+    );
+    expect(response.statusCode).toBe(200);
+    expect(calls).toEqual([['list-1', 'active', 'waiting']]);
   });
 
   it('creates and lists named task lists', async () => {

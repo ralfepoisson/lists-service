@@ -257,6 +257,25 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/AuthenticationRequired' }
         '409': { $ref: '#/components/responses/ProviderRetentionRequired' }
+  /v1/task-lists/{listId}/sections:
+    parameters:
+      - $ref: '#/components/parameters/ListId'
+    get:
+      operationId: listTaskListSections
+      summary: Read active sections of the currently visible project
+      description: Requires the tenant Life2 principal; provider denial/unavailability is an error, never an empty success.
+      tags: [Task Lists]
+      responses:
+        '200':
+          description: Live sections belonging to this project, ordered by provider position.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskListSectionListResponse' }
+        '401': { $ref: '#/components/responses/AuthenticationRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502': { $ref: '#/components/responses/UpstreamError' }
+        '503': { $ref: '#/components/responses/UpstreamError' }
   /v1/task-lists/{listId}/tasks:
     parameters:
       - $ref: '#/components/parameters/ListId'
@@ -268,6 +287,10 @@ paths:
         - name: status
           in: query
           schema: { type: string, enum: [active, completed, all], default: active }
+        - name: sectionId
+          in: query
+          description: Optional active section of this project. Missing/stale/cross-project selection returns404 TASK_SECTION_NOT_FOUND. Omit for all sections.
+          schema: { type: string, minLength: 1 }
       responses:
         '200':
           description: Scoped tasks ordered by provider position.
@@ -1453,6 +1476,11 @@ components:
       properties:
         id: { type: string }
         listId: { type: string }
+        sectionId:
+          {
+            type: string,
+            description: Current provider section identity; omitted for unsectioned tasks.
+          }
         content: { type: string, minLength: 1, maxLength: 500 }
         isCompleted: { type: boolean }
         position: { type: integer, minimum: 1 }
@@ -1639,6 +1667,27 @@ components:
       required: [data, meta]
       properties:
         data: { type: array, items: { $ref: '#/components/schemas/TaskList' } }
+        meta:
+          type: object
+          additionalProperties: false
+          required: [requestId, count]
+          properties:
+            requestId: { type: string }
+            count: { type: integer, minimum: 0 }
+    TaskListSection:
+      type: object
+      additionalProperties: false
+      required: [id, listId, name]
+      properties:
+        id: { type: string }
+        listId: { type: string }
+        name: { type: string }
+    TaskListSectionListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/TaskListSection' } }
         meta:
           type: object
           additionalProperties: false

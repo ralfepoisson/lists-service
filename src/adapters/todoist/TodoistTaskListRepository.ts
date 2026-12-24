@@ -9,9 +9,11 @@ import type {
 import {
   TaskListNotFoundError,
   TaskNotFoundError,
+  TaskSectionNotFoundError,
   UpstreamError,
   ValidationError
 } from '../../domain/errors.js';
+import type { TaskListSection } from '../../domain/TaskListSection.js';
 import { TaskList } from '../../domain/TaskList.js';
 import { TaskListTask } from '../../domain/TaskListTask.js';
 import type { Clock } from './TodoistShoppingListRepository.js';
@@ -23,6 +25,14 @@ interface TodoistProject {
   readonly name: string;
   readonly child_order: number;
   readonly inbox_project: boolean;
+}
+
+interface TodoistSection {
+  readonly id: string;
+  readonly project_id: string;
+  readonly name: string;
+  readonly order_key?: string;
+  readonly section_order?: number;
 }
 
 interface TodoistTask {
@@ -66,15 +76,47 @@ export class TodoistTaskListRepository implements TaskListRepository {
     await this.client.post(`/projects/${encodeURIComponent(listId)}/archive`);
   }
 
-  async listTasks(listId: string, status: TaskStatus): Promise<TaskListTask[]> {
+  async listSections(listId: string): Promise<TaskListSection[]> {
     await this.requireList(listId);
-    if (status === 'active') return this.listActiveTasks(listId);
-    if (status === 'completed') return this.listCompletedTasks(listId);
-    const [active, completed] = await Promise.all([
-      this.listActiveTasks(listId),
-      this.listCompletedTasks(listId)
-    ]);
-    return [...active, ...completed];
+    return this.readSections(listId);
+  }
+
+  private async readSections(listId: string): Promise<TaskListSection[]> {
+    const sections = await this.collectPages<TodoistSection>(
+      '/sections',
+      { project_id: listId, limit: '200' },
+      (value) => this.parseSection(value)
+    );
+    if (sections.some((section) => section.project_id !== listId)) throw this.malformedResponse();
+    return sections
+      .sort((left, right) => {
+        if (left.order_key !== undefined && right.order_key !== undefined) {
+          return left.order_key < right.order_key ? -1 : left.order_key > right.order_key ? 1 : 0;
+        }
+        return (left.section_order ?? 0) - (right.section_order ?? 0);
+      })
+      .map((section) => ({ id: section.id, listId, name: section.name }));
+  }
+
+  async listTasks(listId: string, status: TaskStatus, sectionId?: string): Promise<TaskListTask[]> {
+    await this.requireList(listId);
+    if (
+      sectionId !== undefined &&
+      !(await this.readSections(listId)).some((section) => section.id === sectionId)
+    ) {
+      throw new TaskSectionNotFoundError();
+    }
+    let tasks: TaskListTask[];
+    if (status === 'active') tasks = await this.listActiveTasks(listId);
+    else if (status === 'completed') tasks = await this.listCompletedTasks(listId);
+    else {
+      const [active, completed] = await Promise.all([
+        this.listActiveTasks(listId),
+        this.listCompletedTasks(listId)
+      ]);
+      tasks = [...active, ...completed];
+    }
+    return sectionId === undefined ? tasks : tasks.filter((task) => task.sectionId === sectionId);
   }
 
   async createTask(
@@ -178,6 +220,7 @@ export class TodoistTaskListRepository implements TaskListRepository {
       if (this.isNotFound(error)) throw new TaskListNotFoundError();
       throw error;
     }
+    if (project.id !== listId) throw new TaskListNotFoundError();
     return project;
   }
 
@@ -272,6 +315,29 @@ export class TodoistTaskListRepository implements TaskListRepository {
     };
   }
 
+  private parseSection(value: unknown): TodoistSection {
+    if (
+      !this.isRecord(value) ||
+      typeof value['id'] !== 'string' ||
+      !value['id'] ||
+      typeof value['project_id'] !== 'string' ||
+      typeof value['name'] !== 'string' ||
+      (value['order_key'] !== undefined && typeof value['order_key'] !== 'string') ||
+      (value['section_order'] !== undefined && !Number.isInteger(value['section_order']))
+    ) {
+      throw this.malformedResponse();
+    }
+    return {
+      id: value['id'],
+      project_id: value['project_id'],
+      name: value['name'],
+      ...(typeof value['order_key'] === 'string' ? { order_key: value['order_key'] } : {}),
+      ...(typeof value['section_order'] === 'number'
+        ? { section_order: value['section_order'] }
+        : {})
+    };
+  }
+
   private parseTask(value: unknown): TodoistTask {
     if (
       !this.isRecord(value) ||
@@ -309,7 +375,8 @@ export class TodoistTaskListRepository implements TaskListRepository {
       task.content,
       isCompleted,
       task.child_order,
-      task.priority === undefined ? undefined : 5 - task.priority
+      task.priority === undefined ? undefined : 5 - task.priority,
+      task.section_id || undefined
     );
   }
 

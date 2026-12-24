@@ -10,6 +10,7 @@ export type ApplicationErrorCode =
   | 'TAG_ASSIGNMENT_CONFLICT'
   | 'TASK_LIST_NOT_FOUND'
   | 'TASK_NOT_FOUND'
+  | 'TASK_SECTION_NOT_FOUND'
   | 'TODOIST_NOT_CONNECTED'
   | 'AUTHORIZATION_FORBIDDEN'
   | 'PROVIDER_RETENTION_REQUIRED'
@@ -70,6 +71,12 @@ export class TagAssignmentConflictError extends ApplicationError {
 export class TaskListNotFoundError extends ApplicationError {
   constructor() {
     super('TASK_LIST_NOT_FOUND', 'The requested task list was not found.', 404);
+  }
+}
+
+export class TaskSectionNotFoundError extends ApplicationError {
+  constructor() {
+    super('TASK_SECTION_NOT_FOUND', 'The selected section is unavailable in this task list.', 404);
   }
 }
 

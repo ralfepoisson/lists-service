@@ -260,6 +260,10 @@ class RealSameSchemaSectionReleaseTest(unittest.TestCase):
                 self.assertTrue(evidence['migrationReplayVerified'])
                 self.assertTrue(evidence['scratchCleanupReadback'])
                 self.assertTrue(evidence['scratch_cleanup_verified'])
+                ledger = pathlib.Path(path) / evidence['restore_ledger_file']
+                events = [json.loads(line) for line in ledger.read_text().splitlines()]
+                self.assertEqual([event['status'] for event in events], ['planned', 'created', 'absence-verified'])
+                self.assertEqual({event['scratchDatabase'] for event in events}, scratch_ids)
             self.assertEqual(len(replay_calls), 2)
             self.assertEqual(len(scratch_ids), 1)
             for scratch in scratch_ids:
@@ -327,3 +331,45 @@ class SectionActivationBehaviorTest(unittest.TestCase):
             self.assertEqual(rollback['revision'], previous['revision'])
             self.assertFalse(rollback['liveMigrationsApplied'])
             self.assertFalse((release / 'activation.json').exists())
+
+
+class SectionCleanupLedgerReceiptTest(unittest.TestCase):
+    def test_receipt_requires_hash_bound_exact_scratch_absence_ledger(self):
+        import hashlib
+        import section_release
+        from datetime import datetime, timezone
+        fixture = SectionReleaseContractTest()
+        fixture.setUp()
+        candidate = fixture.candidate()
+        with tempfile.TemporaryDirectory() as directory:
+            app = pathlib.Path(directory)
+            release = app / 'release'
+            backups = app / 'backups'
+            release.mkdir(); backups.mkdir()
+            name = candidate['revision'] + '-sections-20261224T180000000000Z.dump'
+            backup = backups / name
+            backup.write_bytes(b'PGDMPunit')
+            ledger = backups / (name + '.restore.jsonl')
+            events = [{'schemaVersion': 1, 'scratchDatabase': 'lists_restore_' + 'a' * 16, 'status': status}
+                      for status in ('planned', 'created', 'absence-verified')]
+            ledger.write_text(''.join(json.dumps(event) + '\n' for event in events))
+            receipt = {'status': 'sections-candidate-validated',
+                **{key: candidate[key] for key in ('revision', 'image', 'predecessor', 'migrations')},
+                'schemaTableCount': 10, 'relationshipWrites': True, 'restoreRehearsed': True,
+                'migrationReplayVerified': True, 'relationshipFactsPreserved': True, 'scratchCleanupReadback': True,
+                'smoke': {'acceptanceProfile': section_release.PROFILE},
+                'validatedAt': datetime.now(timezone.utc).isoformat(), 'backupFile': name,
+                'backupSha256': hashlib.sha256(backup.read_bytes()).hexdigest(),
+                'restoreLedgerFile': ledger.name, 'restoreLedgerSha256': hashlib.sha256(ledger.read_bytes()).hexdigest()}
+            receipt_path = release / 'sections-rehearsal.json'
+            receipt_path.write_text(json.dumps(receipt))
+            with patch.object(section_release.host, 'APP_ROOT', app), patch.object(section_release.host, '_trusted_file'):
+                self.assertEqual(section_release.verified_receipt(release, candidate), receipt)
+                events[-1]['status'] = 'cleanup-blocked'
+                ledger.write_text(''.join(json.dumps(event) + '\n' for event in events))
+                with self.assertRaisesRegex(ValueError, 'checksum'):
+                    section_release.verified_receipt(release, candidate)
+                receipt['restoreLedgerSha256'] = hashlib.sha256(ledger.read_bytes()).hexdigest()
+                receipt_path.write_text(json.dumps(receipt))
+                with self.assertRaisesRegex(ValueError, 'absence'):
+                    section_release.verified_receipt(release, candidate)

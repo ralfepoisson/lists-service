@@ -77,6 +77,22 @@ def _public_table_count(bin_dir, *, host, port, database, user, password):
         raise BackupRestoreError("PostgreSQL schema count verification failed") from exc
 
 
+
+def _restore_ledger_event(path, scratch, status, *, create=False):
+    flags = os.O_WRONLY | os.O_NOFOLLOW | (os.O_CREAT | os.O_EXCL if create else os.O_APPEND)
+    fd = os.open(path, flags, 0o600)
+    try:
+        metadata = os.fstat(fd)
+        if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.geteuid()
+            or metadata.st_nlink != 1 or stat.S_IMODE(metadata.st_mode) != 0o600):
+            raise BackupRestoreError("scratch restore ledger metadata is unsafe")
+        event = {"schemaVersion": 1, "scratchDatabase": scratch, "status": status}
+        os.write(fd, (json.dumps(event, separators=(",", ":")) + "\n").encode())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def perform_backup_restore(
     *, host, port, database, backup_user, backup_password, restore_user,
     restore_password, backup_path, bin_dir, rehearsal=None,
@@ -111,6 +127,8 @@ def perform_backup_restore(
         password=backup_password, host=host, port=port,
     )
     scratch = "lists_restore_" + secrets.token_hex(8)
+    ledger_path = pathlib.Path(str(backup_path) + ".restore.jsonl")
+    _restore_ledger_event(ledger_path, scratch, "planned", create=True)
     created = False
     try:
         _run(
@@ -118,6 +136,7 @@ def perform_backup_restore(
             password=restore_password, host=host, port=port,
         )
         created = True
+        _restore_ledger_event(ledger_path, scratch, "created")
         _run(
             bin_dir / "pg_restore",
             ["--exit-on-error", "--no-owner", "--no-acl", "-d", scratch, str(backup_path)],
@@ -147,17 +166,23 @@ def perform_backup_restore(
             rehearsal(scratch)
     finally:
         if created:
-            _run(
-                bin_dir / "dropdb", ["--if-exists", scratch], user=restore_user,
-                password=restore_password, host=host, port=port,
-            )
-            absent = _run(
-                bin_dir / "psql", ["-XqAt", "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-c",
-                    "SELECT count(*) FROM pg_database WHERE datname='" + scratch + "'"],
-                user=restore_user, password=restore_password, host=host, port=port,
-            ).stdout.strip()
-            if absent != b"0":
-                raise BackupRestoreError("scratch restore database cleanup is not proven")
+            try:
+                _run(
+                    bin_dir / "dropdb", ["--if-exists", scratch], user=restore_user,
+                    password=restore_password, host=host, port=port,
+                )
+                absent = _run(
+                    bin_dir / "psql", ["-XqAt", "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-c",
+                        "SELECT count(*) FROM pg_database WHERE datname='" + scratch + "'"],
+                    user=restore_user, password=restore_password, host=host, port=port,
+                ).stdout.strip()
+                if absent != b"0":
+                    raise BackupRestoreError("scratch restore database cleanup is not proven")
+            except BaseException:
+                _restore_ledger_event(ledger_path, scratch, "cleanup-blocked")
+                raise
+            else:
+                _restore_ledger_event(ledger_path, scratch, "absence-verified")
     checksum = hashlib.sha256(backup_path.read_bytes()).hexdigest()
     return {
         "source_counts": source_counts,
@@ -165,6 +190,8 @@ def perform_backup_restore(
         "schema_table_count": source_tables,
         "sha256": checksum,
         "scratch_cleanup_verified": True,
+        "restore_ledger_file": ledger_path.name,
+        "restore_ledger_sha256": hashlib.sha256(ledger_path.read_bytes()).hexdigest(),
     }
 
 

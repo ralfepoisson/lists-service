@@ -20,7 +20,10 @@ It retains the existing `LISTS_RELATIONSHIP_ARCHIVE_WRITES=true` mode. It never
 runs migrations against the live database. A fresh custom-format dump is restored
 into a uniquely named disposable database. The candidate's migrations are replayed
 twice only there; original relationship facts, all migration identities, table
-and row counts must match. Both normal and failed rehearsal cleanup independently
+and row counts must match. A private backup sidecar `<dump>.restore.jsonl` records the exact scratch database
+identity before creation, then creation and verified absence (or a blocked cleanup).
+Its hash is bound into the protected section rehearsal receipt. Keep it for exact
+identity recovery if cleanup is interrupted. Both normal and failed rehearsal cleanup independently
 read back the exact scratch database identity to prove absence. A concurrent live
 fact change can safely reject rehearsal; inspect the retained healthy release
 before planning a fresh attempt.

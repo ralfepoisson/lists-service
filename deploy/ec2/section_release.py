@@ -273,6 +273,7 @@ def prepare(staged):
             **{key: manifest[key] for key in ('revision', 'image', 'predecessor', 'migrations')},
             'port': port, 'previousPort': old_port, 'retainedIngress': ingress, 'relationshipWrites': True,
             'backupFile': backup_path.name, 'backupSha256': evidence['sha256'],
+            'restoreLedgerFile': evidence['restore_ledger_file'], 'restoreLedgerSha256': evidence['restore_ledger_sha256'],
             'restoreRehearsed': True, 'migrationReplayVerified': evidence['migrationReplayVerified'],
             'relationshipFactsPreserved': evidence['relationshipFactsPreserved'],
             'scratchCleanupReadback': evidence['scratchCleanupReadback'],
@@ -306,6 +307,20 @@ def verified_receipt(release, manifest, *, require_current=True):
     with path.open('rb') as file:
         if hashlib.file_digest(file, 'sha256').hexdigest() != receipt.get('backupSha256'):
             raise ValueError('section backup checksum differs')
+    ledger_name = receipt.get('restoreLedgerFile')
+    if ledger_name != backup + '.restore.jsonl':
+        raise ValueError('section scratch cleanup ledger identity differs')
+    ledger_path = host.APP_ROOT / 'backups' / ledger_name
+    host._trusted_file(ledger_path, 0o600)
+    ledger_data = ledger_path.read_bytes()
+    if hashlib.sha256(ledger_data).hexdigest() != receipt.get('restoreLedgerSha256'):
+        raise ValueError('section scratch cleanup ledger checksum differs')
+    events = [json.loads(line) for line in ledger_data.splitlines()]
+    if (len(events) != 3 or [event.get('status') for event in events] != ['planned', 'created', 'absence-verified']
+        or any(set(event) != {'schemaVersion', 'scratchDatabase', 'status'} or event['schemaVersion'] != 1 for event in events)
+        or len({event['scratchDatabase'] for event in events}) != 1
+        or not re.fullmatch(r'lists_restore_[0-9a-f]{16}', events[0]['scratchDatabase'])):
+        raise ValueError('section scratch cleanup ledger does not prove exact-ID absence')
     return receipt
 
 

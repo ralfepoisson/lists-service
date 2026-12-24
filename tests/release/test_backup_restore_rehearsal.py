@@ -45,3 +45,37 @@ class RehearsalTest(unittest.TestCase):
             self.assertIn(calls[-2][1][-1], calls[-1][1][-1])
             self.assertIn('FROM pg_database', calls[-1][1][-1])
             self.assertEqual(calls[-1][1][calls[-1][1].index('-d') + 1], 'postgres')
+
+    def test_failed_drop_preserves_exact_scratch_identity_in_private_recovery_ledger(self):
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for name in ('pg_dump', 'pg_restore', 'createdb', 'dropdb', 'psql'):
+                path = root / name
+                path.touch()
+                path.chmod(0o700)
+            created = []
+            def run(binary, arguments, **kwargs):
+                if binary.name == 'pg_dump':
+                    import os
+                    os.write(kwargs['stdout'], b'PGDMPtest')
+                if binary.name == 'createdb':
+                    created.append(arguments[0])
+                if binary.name == 'dropdb':
+                    raise backup_restore.BackupRestoreError('unit drop denied')
+                return SimpleNamespace(stdout=b'0\n')
+            with patch.object(backup_restore, '_run', side_effect=run), patch.object(
+                backup_restore, '_counts', return_value=(2, 3)
+            ), patch.object(backup_restore, '_public_table_count', return_value=3):
+                with self.assertRaisesRegex(backup_restore.BackupRestoreError, 'unit drop denied'):
+                    backup_restore.perform_backup_restore(host='127.0.0.1', port=5432,
+                        database='lists_service', backup_user='backup', backup_password='never-log-backup',
+                        restore_user='restore', restore_password='never-log-restore',
+                        backup_path=root / 'backup.dump', bin_dir=root)
+            ledger = root / 'backup.dump.restore.jsonl'
+            self.assertEqual(ledger.stat().st_mode & 0o777, 0o600)
+            events = [json.loads(line) for line in ledger.read_text().splitlines()]
+            self.assertEqual([event['status'] for event in events], ['planned', 'created', 'cleanup-blocked'])
+            self.assertEqual({event['scratchDatabase'] for event in events}, set(created))
+            self.assertRegex(created[0], r'^lists_restore_[a-f0-9]{16}$')
+            self.assertNotIn('never-log-', ledger.read_text())

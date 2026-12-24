@@ -56,6 +56,15 @@ class RelationshipAdmissionTest(unittest.TestCase):
         self.assertEqual(compose['services']['api']['ports'], ['127.0.0.1:43241:3000'])
         self.assertEqual(compose['networks']['ingress']['name'], 'life2-lists-aaaaaaaaaaaa_ingress')
 
+    def test_scratch_only_compose_reserves_no_runtime_port(self):
+        compose = host_candidate.render_compose(
+            image=self.new['image'], runtime_env='/srv/apps/life2-lists/shared/runtime.env',
+            migration_env='/srv/apps/life2-lists/shared/migration.env', port=None,
+            ingress_network='life2-lists-aaaaaaaaaaaa_ingress', relationship_writes=False,
+        )
+        self.assertNotIn('ports', compose['services']['api'])
+        self.assertEqual(compose['services']['api']['environment'], {'LISTS_RELATIONSHIP_ARCHIVE_WRITES': 'false'})
+
     def test_generic_stage_rejects_relationship_release_before_any_host_operation(self):
         with patch.object(host_candidate, '_require_installed_tools'), patch.object(host_candidate, '_snapshot_manifest', return_value=(self.new, b'')), patch.object(host_candidate, '_run') as command:
             with self.assertRaises(host_candidate.CandidateFailure):

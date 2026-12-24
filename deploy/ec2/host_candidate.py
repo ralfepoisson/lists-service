@@ -38,9 +38,10 @@ class CandidateFailure(Exception):
 
 
 def render_compose(*, image, runtime_env, migration_env, port, ingress_network=None, relationship_writes=None):
+    valid_port = port in PORTS or (port is None and relationship_writes is False)
     if not isinstance(image, str) or not re.fullmatch(
         re.escape(IMAGE_PREFIX) + r"[0-9a-f]{64}", image
-    ) or port not in PORTS:
+    ) or not valid_port:
         raise ValueError("candidate image or port is invalid")
     if ingress_network is not None and not re.fullmatch(r"life2-lists-[0-9a-f]{12}_ingress", ingress_network):
         raise ValueError("upgrade ingress network is not component-owned")
@@ -74,7 +75,7 @@ def render_compose(*, image, runtime_env, migration_env, port, ingress_network=N
                 "env_file": [runtime_env],
                 **({"environment": {"LISTS_RELATIONSHIP_ARCHIVE_WRITES": str(relationship_writes).lower()}}
                    if relationship_writes is not None else {}),
-                "ports": [f"127.0.0.1:{port}:3000"],
+                **({"ports": [f"127.0.0.1:{port}:3000"]} if port is not None else {}),
                 "networks": ["postgresql", "ingress"],
                 "healthcheck": {
                     "test": [
@@ -438,12 +439,11 @@ def _protected_relationship_stage(shared, manifest, data):
         print("lists_relationship_rehearsal=reused revision=" + manifest["revision"])
         return
     _verify_image(manifest)
-    port = _available_port()
     ingress, tables = _retained_ingress_network(manifest)
     if tables != 8:
         raise CandidateFailure("Lists relationship release requires the accepted 0.12.2 schema")
     paused = render_compose(image=manifest["image"], runtime_env=str(runtime), migration_env=str(migration),
-                            port=port, ingress_network=ingress, relationship_writes=False)
+                            port=None, ingress_network=ingress, relationship_writes=False)
     del paused["services"]["migrate"]
     paused_path = release / "compose.relationship-paused.json"
     _write_or_verify_bytes(paused_path, (json.dumps(paused, separators=(",", ":")) + "\n").encode())
@@ -482,7 +482,7 @@ def _protected_relationship_stage(shared, manifest, data):
         "preMigrationRollback": evidence["preMigrationRollback"], "postMigrationRollback": evidence["postMigrationRollback"],
         "backupFile": backup_path.name, "backupSha256": evidence["sha256"], "relationshipFactsPreserved": True,
         "migrationReplayVerified": True, "aliasVersion": alias, "retainedIngress": ingress,
-        "candidatePort": port, "validatedAt": datetime.now(timezone.utc).isoformat(),
+        "runtimePortReserved": False, "validatedAt": datetime.now(timezone.utc).isoformat(),
     }
     with open(receipt_path, "x", encoding="utf-8", opener=_private_file_opener) as output:
         json.dump(receipt, output, separators=(",", ":"))

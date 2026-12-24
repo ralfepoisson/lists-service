@@ -646,3 +646,10 @@ and adds a separately explicit, original-authority-bound disposable sentinel
 profile. Its narrower own-positive/foreign-namespace-negative evidence never
 claims a second principal's current owning access; see the candidate runbook.
 Normal authentication and owner filtering are unchanged.
+
+
+The protected relationship-retention rehearsal renders an archive-paused
+Compose preview without binding a host port. Both known Lists ports can
+remain occupied by retained runtimes during the scratch-only operation.
+The release receipt records that port selection remains a separate
+cutover gate.

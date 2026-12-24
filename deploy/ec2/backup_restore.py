@@ -87,7 +87,12 @@ def _restore_ledger_event(path, scratch, status, *, create=False):
             or metadata.st_nlink != 1 or stat.S_IMODE(metadata.st_mode) != 0o600):
             raise BackupRestoreError("scratch restore ledger metadata is unsafe")
         event = {"schemaVersion": 1, "scratchDatabase": scratch, "status": status}
-        os.write(fd, (json.dumps(event, separators=(",", ":")) + "\n").encode())
+        remaining = memoryview((json.dumps(event, separators=(",", ":")) + "\n").encode())
+        while remaining:
+            written = os.write(fd, remaining)
+            if written <= 0:
+                raise BackupRestoreError("scratch restore ledger write made no progress")
+            remaining = remaining[written:]
         os.fsync(fd)
     finally:
         os.close(fd)

@@ -79,3 +79,40 @@ class RehearsalTest(unittest.TestCase):
             self.assertEqual({event['scratchDatabase'] for event in events}, set(created))
             self.assertRegex(created[0], r'^lists_restore_[a-f0-9]{16}$')
             self.assertNotIn('never-log-', ledger.read_text())
+
+    def test_partial_ledger_writes_are_completed_before_fsync(self):
+        import json
+        import os
+        original_write = os.write
+        writes = []
+        def short_write(fd, data):
+            part = data[:max(1, len(data) // 2)]
+            writes.append(len(part))
+            return original_write(fd, part)
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = pathlib.Path(directory) / 'backup.dump.restore.jsonl'
+            with patch.object(backup_restore.os, 'write', side_effect=short_write):
+                backup_restore._restore_ledger_event(ledger, 'lists_restore_' + 'a' * 16, 'planned', create=True)
+            self.assertGreater(len(writes), 1)
+            self.assertEqual(json.loads(ledger.read_text()), {'schemaVersion': 1,
+                'scratchDatabase': 'lists_restore_' + 'a' * 16, 'status': 'planned'})
+
+    def test_zero_progress_ledger_write_blocks_database_creation(self):
+        import os
+        original_write = os.write
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for name in ('pg_dump', 'pg_restore', 'createdb', 'dropdb', 'psql'):
+                path = root / name
+                path.touch(); path.chmod(0o700)
+            created = []
+            def run(binary, arguments, **kwargs):
+                if binary.name == 'pg_dump': original_write(kwargs['stdout'], b'PGDMPtest')
+                if binary.name == 'createdb': created.append(arguments[0])
+                return SimpleNamespace(stdout=b'0\n')
+            with patch.object(backup_restore, '_run', side_effect=run), patch.object(backup_restore.os, 'write', return_value=0):
+                with self.assertRaisesRegex(backup_restore.BackupRestoreError, 'ledger write'):
+                    backup_restore.perform_backup_restore(host='127.0.0.1', port=5432,
+                        database='lists_service', backup_user='backup', backup_password='unit',
+                        restore_user='restore', restore_password='unit', backup_path=root / 'backup.dump', bin_dir=root)
+            self.assertEqual(created, [])

@@ -413,12 +413,12 @@ export class RestApiController {
 
   private async routeTaskLists(request: RestRequest, accountId: string): Promise<RestResponse> {
     if (request.method === 'DELETE') {
-      if (/^\/v1\/task-lists\/[^/]+$/u.test(request.path)) {
+      const projectRoute = /^\/v1\/task-lists\/([^/]+)$/u.exec(request.path);
+      if (projectRoute !== null) {
         if (request.headers['x-confirm-destructive-action']?.toLocaleLowerCase('en-GB') !== 'true')
           throw new DestructiveActionNotConfirmedError();
-        throw new ProviderRetentionRequiredError(
-          'Retiring this Todoist project would change its active tasks. The project and tasks were retained.'
-        );
+        const service = await this.taskListServices.forTenant(accountId);
+        return service.deleteTaskList(decodeURIComponent(projectRoute[1] as string), true);
       }
       if (/^\/v1\/task-lists\/[^/]+\/tasks\/[^/]+$/u.test(request.path))
         throw new ProviderRetentionRequiredError();

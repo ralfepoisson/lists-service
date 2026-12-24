@@ -249,14 +249,23 @@ paths:
       - $ref: '#/components/parameters/ListId'
     delete:
       operationId: deleteTaskList
-      summary: Retain the task list and its active task states
+      summary: Check Todoist project archive eligibility
+      description: Reads all open tasks using the owning tenant's provider connection. Life2 holds provider archive when there are open tasks or when concurrent task changes cannot be excluded. Active and completed states are preserved.
       tags: [Task Lists]
       parameters:
         - $ref: '#/components/parameters/DestructiveConfirmation'
       responses:
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/AuthenticationRequired' }
-        '409': { $ref: '#/components/responses/ProviderRetentionRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The project has open tasks, or Todoist cannot guard archive against concurrent task changes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502': { $ref: '#/components/responses/UpstreamError' }
+        '503': { $ref: '#/components/responses/UpstreamError' }
   /v1/task-lists/{listId}/tasks:
     parameters:
       - $ref: '#/components/parameters/ListId'
@@ -492,6 +501,7 @@ paths:
     parameters: [{ $ref: '#/components/parameters/LoopId' }]
     get:
       operationId: listLoopTags
+      summary: List active or archived tag assignments for a Loop
       tags: [Tags]
       parameters: [{ $ref: '#/components/parameters/TagAssignmentView' }]
       responses:
@@ -507,6 +517,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
     post:
       operationId: assignLoopTag
+      summary: Assign a tag to a Loop
       tags: [Tags]
       requestBody:
         {
@@ -528,6 +539,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
     delete:
       operationId: removeLoopTag
+      summary: Archive a tag assignment on a Loop
       tags: [Tags]
       parameters:
         [
@@ -551,6 +563,7 @@ paths:
     get:
       {
         operationId: listTaskTags,
+        summary: List active or archived tag assignments for a Todoist task,
         tags: [Tags],
         parameters: [{ $ref: '#/components/parameters/TagAssignmentView' }],
         responses:
@@ -569,6 +582,7 @@ paths:
     post:
       {
         operationId: assignTaskTag,
+        summary: Assign a Lists tag to a Todoist task,
         tags: [Tags],
         requestBody:
           {
@@ -595,6 +609,7 @@ paths:
     delete:
       {
         operationId: removeTaskTag,
+        summary: Archive a Lists tag assignment on a Todoist task,
         tags: [Tags],
         parameters:
           [
@@ -619,6 +634,7 @@ paths:
     get:
       {
         operationId: listItemTags,
+        summary: List active or archived tag assignments for a Shopping item,
         tags: [Tags],
         parameters: [{ $ref: '#/components/parameters/TagAssignmentView' }],
         responses:
@@ -637,6 +653,7 @@ paths:
     post:
       {
         operationId: assignItemTag,
+        summary: Assign a Lists tag to a Shopping item,
         tags: [Tags],
         requestBody:
           {
@@ -663,6 +680,7 @@ paths:
     delete:
       {
         operationId: removeItemTag,
+        summary: Archive a Lists tag assignment on a Shopping item,
         tags: [Tags],
         parameters:
           [
@@ -686,6 +704,7 @@ paths:
     get:
       {
         operationId: exploreTaggedLoops,
+        summary: List Loops with an active tag assignment,
         tags: [Tags],
         parameters:
           [
@@ -715,6 +734,7 @@ paths:
     get:
       {
         operationId: exploreTaggedTasks,
+        summary: List Todoist tasks with an active Lists tag assignment,
         tags: [Tags],
         parameters:
           [
@@ -739,6 +759,7 @@ paths:
     get:
       {
         operationId: exploreTaggedItems,
+        summary: List Shopping items with an active Lists tag assignment,
         tags: [Tags],
         parameters:
           [
@@ -798,6 +819,7 @@ paths:
     parameters: [{ $ref: '#/components/parameters/LoopId' }]
     get:
       operationId: readLoopReferenceArchive
+      summary: Read archived record relationships for a Loop
       tags: [Loops]
       responses:
         '200':
@@ -1219,6 +1241,14 @@ components:
                   label: { type: string }
                   archivedAt: { type: string, format: date-time }
         meta: { $ref: '#/components/schemas/Meta' }
+    TagResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          $ref: '#/components/schemas/Tag'
+        meta:
+          $ref: '#/components/schemas/Meta'
     TagListResponse:
       type: object
       required: [data, meta]

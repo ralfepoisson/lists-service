@@ -11,6 +11,7 @@ export type ApplicationErrorCode =
   | 'TASK_LIST_NOT_FOUND'
   | 'TASK_NOT_FOUND'
   | 'TODOIST_NOT_CONNECTED'
+  | 'TODOIST_PROJECT_HAS_OPEN_TASKS'
   | 'AUTHORIZATION_FORBIDDEN'
   | 'PROVIDER_RETENTION_REQUIRED'
   | 'RELATIONSHIP_WRITES_PAUSED'
@@ -113,8 +114,18 @@ export class ConfigurationError extends ApplicationError {
   }
 }
 
+export class TodoistProjectOpenTasksError extends ApplicationError {
+  constructor(openCount: number) {
+    super(
+      'TODOIST_PROJECT_HAS_OPEN_TASKS',
+      `Todoist reports ${openCount} open tasks. Resolve or move them individually before archiving the project.`,
+      409
+    );
+  }
+}
+
 export class ProviderRetentionRequiredError extends ApplicationError {
-  constructor(message = 'Todoist task deletion cannot be recovered. The task was retained.') {
+  constructor(message = 'Todoist task deletion can also delete subtasks. The task was retained.') {
     super('PROVIDER_RETENTION_REQUIRED', message, 409);
   }
 }

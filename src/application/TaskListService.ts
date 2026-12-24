@@ -1,6 +1,7 @@
 import {
   DestructiveActionNotConfirmedError,
   ProviderRetentionRequiredError,
+  TodoistProjectOpenTasksError,
   ValidationError
 } from '../domain/errors.js';
 import { ItemContentPolicy } from '../domain/ItemContentPolicy.js';
@@ -91,14 +92,13 @@ export class TaskListService {
       .slice(0, limit);
   }
 
-  async deleteTaskList(
-    listId: string,
-    isConfirmed: boolean
-  ): Promise<{ readonly completedCount: number }> {
+  async deleteTaskList(listId: string, isConfirmed: boolean): Promise<never> {
     this.validateId(listId, 'task list');
     if (!isConfirmed) throw new DestructiveActionNotConfirmedError();
+    const openTasks = await this.repository.listTasks(listId, 'active');
+    if (openTasks.length > 0) throw new TodoistProjectOpenTasksError(openTasks.length);
     throw new ProviderRetentionRequiredError(
-      'Retiring this Todoist project would change its active tasks. The project and tasks were retained.'
+      'Todoist reported zero open tasks, but project archive cannot be guarded against concurrent task changes.'
     );
   }
 

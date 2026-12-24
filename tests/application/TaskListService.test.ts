@@ -114,7 +114,13 @@ describe('TaskListService', () => {
       DestructiveActionNotConfirmedError
     );
     await expect(service.deleteTaskList('list-1', true)).rejects.toMatchObject({
+      code: 'TODOIST_PROJECT_HAS_OPEN_TASKS',
+      httpStatus: 409
+    });
+    const empty = new TaskListService(new InMemoryTaskListRepository(undefined, []));
+    await expect(empty.deleteTaskList('list-1', true)).rejects.toMatchObject({
       code: 'PROVIDER_RETENTION_REQUIRED',
+      message: expect.stringContaining('concurrent'),
       httpStatus: 409
     });
     expect(repository.deletedIds).toEqual([]);

@@ -178,6 +178,7 @@ export class TodoistTaskListRepository implements TaskListRepository {
       if (this.isNotFound(error)) throw new TaskListNotFoundError();
       throw error;
     }
+    if (project.id !== listId) throw new TaskListNotFoundError();
     return project;
   }
 
@@ -234,6 +235,7 @@ export class TodoistTaskListRepository implements TaskListRepository {
     collectionProperty: 'items' | 'results' = 'results'
   ): Promise<T[]> {
     const collected: T[] = [];
+    const seenCursors = new Set<string>();
     let cursor: string | undefined;
     do {
       const payload = await this.client.get(path, {
@@ -247,6 +249,10 @@ export class TodoistTaskListRepository implements TaskListRepository {
       const nextCursor = payload['next_cursor'];
       if (nextCursor !== null && nextCursor !== undefined && typeof nextCursor !== 'string') {
         throw this.malformedResponse();
+      }
+      if (typeof nextCursor === 'string') {
+        if (!nextCursor || seenCursors.has(nextCursor)) throw this.malformedResponse();
+        seenCursors.add(nextCursor);
       }
       cursor = nextCursor ?? undefined;
     } while (cursor !== undefined);

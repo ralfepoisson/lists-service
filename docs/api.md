@@ -52,12 +52,15 @@ verified on 2026-07-31.
   returns409 `PROVIDER_RETENTION_REQUIRED` and retains the original task ID.
 - `PUT /v1/task-lists/{listId}/tasks/order` requires an exact active-task ID
   permutation and sends one Todoist `item_reorder` sync command.
-- `DELETE /v1/task-lists/{listId}` retains the former confirmation requirement
-  and returns409 `PROVIDER_RETENTION_REQUIRED` for confirmed requests. It keeps
-  original project and task states before the former complete-then-archive flow.
-  Todoist exposes a project-level archive and unarchive, while task deletion has
-  no exact identity restore. [Todoist API](https://developer.todoist.com/api/v1/),
-  [Todoist task documentation](https://www.todoist.com/help/todoist/features/introduction-to-tasks-080OAXric).
+- Confirmed `DELETE /v1/task-lists/{listId}` reads the owning project's open
+  tasks through complete provider pagination. Open tasks return 409
+  `TODOIST_PROJECT_HAS_OPEN_TASKS`. Zero open tasks returns 409
+  `PROVIDER_RETENTION_REQUIRED` because the provider archive has no atomic
+  precondition for an unchanged open-task set. An unreadable or incomplete
+  provider response also leaves the project and tasks in their current states.
+  Individual task DELETE remains held because the provider operation may also
+  remove subtasks. Clear Completed stays unavailable. Explicit completion and
+  reopen continue through their own actions. [Todoist API](https://developer.todoist.com/api/v1/).
 - `GET /v1/loops?status=open|closed|all` defaults to open and lists only the
   verified JWT tenant's Lists-owned records. `GET /v1/loops/{loopId}` reads one
   such record. Migration `005_loop_asset_references.sql` widens only the existing
@@ -143,21 +146,20 @@ no-store`.
 
 The implementation was checked against the
 [official Todoist API v1 reference](https://developer.todoist.com/api/v1/) on
-2026-07-31:
+2026-12-24:
 
 - base URL: `https://api.todoist.com/api/v1`;
 - authentication: `Authorization: Bearer <token>`;
 - task-list discovery: cursor-paginated `GET /projects`; each returned Todoist
   project is a Life2 `TaskList`, ordered by provider `child_order`;
 - task-list creation: `POST /projects`;
-- task-list archival: `POST /projects/{project_id}/archive` after active tasks
-  close successfully; Inbox archival is refused;
+- task-list archival: provider archive cannot require an unchanged open-task set.
 - active project tasks: `GET /tasks?project_id=...`, cursor-paginated as
   `results` plus `next_cursor`;
 - task creation: `POST /tasks` with `content` and `project_id`;
 - completion: `POST /tasks/{task_id}/close`;
 - reopening: `POST /tasks/{task_id}/reopen`;
-- deletion: `DELETE /tasks/{task_id}`;
+- deletion: `DELETE /tasks/{task_id}` can remove a task and its subtasks;
 - completed history:
   `GET /tasks/completed/by_completion_date`, cursor-paginated as `items` plus
   `next_cursor`, with `since`/`until` intervals no longer than three months;

@@ -653,3 +653,21 @@ Compose preview without binding a host port. Both known Lists ports can
 remain occupied by retained runtimes during the scratch-only operation.
 The release receipt records that port selection remains a separate
 cutover gate.
+
+For the relationship successor, the protected operator runs
+`deploy/ec2/relationship_cutover.py` from the exact root-owned installed copy
+after the scratch receipt is verified. Supply the immutable successor and
+current standby revisions and the existing Lists loopback port. Use
+`--preflight` to validate the retained package, ingress, runtime and migration
+ledger without changing the serving stack.
+
+The cutover temporarily holds Lists ingress, drains database activity, and
+stops both verified predecessor containers before applying the packaged
+migration. It verifies the original relationship data and exact nine-migration
+ledger, checks the successor with archive writes paused, enables writes,
+restores the original ingress bytes, and verifies version and heartbeat. The
+predecessor binaries may be selected only while the original seven-migration
+ledger remains intact. After schema 009, the exact successor with relationship
+writes paused is the supported rollback. Keep ingress on hold if the schema,
+ownership or rollback selection is ambiguous. Production qualification uses
+passive checks and does not create records.

@@ -1151,7 +1151,7 @@ describe('RestApiController', () => {
     expect(deleted.statusCode).toBe(409);
     expect(JSON.parse(deleted.body).error.code).toBe('TODOIST_PROJECT_HAS_OPEN_TASKS');
     expect(fixture.taskListRepository.completedIds).toEqual([]);
-    expect(fixture.requestedTenantIds).toEqual([]);
+    expect(fixture.requestedTenantIds).toEqual(['account-123']);
     expect(fixture.taskListRepository.archivedIds).toEqual([]);
   });
 

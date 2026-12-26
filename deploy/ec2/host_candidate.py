@@ -268,7 +268,7 @@ def _retained_ingress_network(manifest):
 def stage_candidate(staged, *, calendar_owner_sentinel=False):
     _require_installed_tools()
     manifest, data = _snapshot_manifest(staged)
-    if manifest["schemaVersion"] in (3, 4):
+    if manifest["schemaVersion"] in (3, 4, 5):
         raise CandidateFailure("successor requires separate protected admission")
     if manifest["schemaVersion"] == 2 and manifest["version"] != UPGRADE_VERSION:
         raise CandidateFailure("candidate must match the reviewed target patch version")

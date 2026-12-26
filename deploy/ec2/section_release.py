@@ -19,10 +19,12 @@ import backup_restore
 import host_candidate as host
 from candidate_smoke import _expect, _request, browser_acceptance, load_token
 from relationship_cutover import SITE, apply_ingress, passive_version, verify_container, wait_for
-from release_contract import ACCOUNT, RELATIONSHIP_VERSION, SECTION_VERSION, load_protected_env, parse_manifest, validate_manifest
+from release_contract import ACCOUNT, load_protected_env, parse_manifest, validate_manifest
 
 BASE = 'https://lists.life-sqrd.com'
 PROFILE = 'project-sections-read-only/v1'
+TODOIST_PROFILE = 'todoist-lifecycle-passive/v1'
+SAME_SCHEMA_RELEASES = (4, 5)
 TABLES = 10
 
 
@@ -34,8 +36,8 @@ def require_schema(state, migrations):
 def verify_predecessor(manifest, predecessor, served):
     validate_manifest(manifest)
     validate_manifest(predecessor)
-    if (manifest['schemaVersion'] != 4 or manifest['version'] != SECTION_VERSION
-        or predecessor['schemaVersion'] != 3 or predecessor['version'] != RELATIONSHIP_VERSION
+    if (manifest['schemaVersion'] not in SAME_SCHEMA_RELEASES
+        or predecessor['schemaVersion'] != manifest['schemaVersion'] - 1
         or manifest['predecessor'] != {key: predecessor[key] for key in ('version', 'revision', 'image')}
         or manifest['migrations'] != predecessor['migrations']
         or any(served.get(key) != predecessor[key] for key in ('version', 'revision'))):
@@ -61,7 +63,10 @@ def read_only_acceptance(base, token, manifest):
         raise ValueError('section candidate served identity differs')
     heartbeat = _expect(*_request(base, '/health/heartbeat'), 200)
     if heartbeat != {'status': 'healthy', 'component': 'lists-service'}:
-        raise ValueError('section candidate heartbeat is unavailable')
+        raise ValueError('Lists candidate heartbeat is unavailable')
+    if manifest.get('schemaVersion') == 5:
+        return {'acceptanceProfile': TODOIST_PROFILE, 'versionVerified': True,
+                'heartbeatVerified': True, 'providerWrites': False, 'fixturesCreated': 0}
     _expect(*_request(base, '/health/ready', token=token), 200)
     _expect(*_request(base, '/v1/task-lists', token='invalid'), 401)
     lists = _expect(*_request(base, '/v1/task-lists', token=token), 200).get('data')
@@ -178,6 +183,22 @@ def require_fresh_receipt(receipt):
         raise ValueError('section backup and acceptance rehearsal is older than thirty minutes')
 
 
+def predecessor_compose(manifest):
+    if manifest['schemaVersion'] == 5:
+        return 'compose.generated.json'
+    return 'compose.relationship-cutover-enabled.json'
+
+
+def acceptance_profile(manifest):
+    return TODOIST_PROFILE if manifest.get('schemaVersion') == 5 else PROFILE
+
+
+def acceptance_token(release, manifest):
+    if manifest['schemaVersion'] == 5:
+        return None
+    return load_token(release / 'acceptance.jwt')
+
+
 def inspect_predecessor(manifest):
     previous = host.APP_ROOT / 'releases' / manifest['predecessor']['revision']
     host._protected_directory(previous, 0o700)
@@ -186,7 +207,7 @@ def inspect_predecessor(manifest):
     retained = parse_manifest(path.read_bytes())
     verify_predecessor(manifest, retained, _expect(*_request(BASE, '/version'), 200))
     passive_version(BASE, retained['version'], retained['revision'])
-    compose_path = previous / 'compose.relationship-cutover-enabled.json'
+    compose_path = previous / predecessor_compose(manifest)
     host._trusted_file(compose_path, 0o600)
     compose = json.loads(compose_path.read_text())
     api = compose['services']['api']
@@ -225,7 +246,7 @@ def write_json(path, value):
 def prepare(staged):
     shared, runtime, migration, backup = protected_context()
     manifest, data = host._snapshot_manifest(staged)
-    if manifest['schemaVersion'] != 4:
+    if manifest['schemaVersion'] not in SAME_SCHEMA_RELEASES:
         raise ValueError('section admission requires its dedicated same-schema release')
     previous, ingress, old_port, port, original, _ = inspect_predecessor(manifest)
     if host._available_port() != port:
@@ -234,7 +255,7 @@ def prepare(staged):
     release.mkdir(mode=0o700, exist_ok=True)
     host._protected_directory(release, 0o700)
     host._write_or_verify_bytes(release / 'release.json', data)
-    token = load_token(release / 'acceptance.jwt')
+    token = acceptance_token(release, manifest)
     alias = host._alias_version()
     host._verify_image(manifest)
     host._write_or_verify_bytes(release / 'apache-before.conf', original)
@@ -295,7 +316,7 @@ def verified_receipt(release, manifest, *, require_current=True):
         or any(receipt.get(key) != manifest[key] for key in ('revision', 'image', 'predecessor', 'migrations'))
         or receipt.get('schemaTableCount') != TABLES or receipt.get('relationshipWrites') is not True
         or any(receipt.get(key) is not True for key in ('restoreRehearsed', 'migrationReplayVerified', 'relationshipFactsPreserved', 'scratchCleanupReadback'))
-        or receipt.get('smoke', {}).get('acceptanceProfile') != PROFILE):
+        or receipt.get('smoke', {}).get('acceptanceProfile') != acceptance_profile(manifest)):
         raise ValueError('section candidate has no matching protected restore/read-only acceptance')
     if require_current:
         require_fresh_receipt(receipt)
@@ -333,7 +354,7 @@ def activate(revision, *, preflight=False):
     path = release / 'release.json'
     host._trusted_file(path, 0o600)
     manifest = parse_manifest(path.read_bytes())
-    if manifest['schemaVersion'] != 4 or manifest['revision'] != revision:
+    if manifest['schemaVersion'] not in SAME_SCHEMA_RELEASES or manifest['revision'] != revision:
         raise ValueError('section activation requires its exact prepared release')
     receipt = verified_receipt(release, manifest)
     previous, ingress, old_port, port, original, changed = inspect_predecessor(manifest)
@@ -350,7 +371,7 @@ def activate(revision, *, preflight=False):
     if json.loads((release / 'compose.generated.json').read_text()) != expected_compose:
         raise ValueError('section candidate compose identity differs')
     verify_running(manifest, port)
-    token = load_token(release / 'acceptance.jwt')
+    token = acceptance_token(release, manifest)
     smoke = read_only_acceptance(f'http://127.0.0.1:{port}', token, manifest)
     state = backup_restore._relationship_state(pathlib.Path('/usr/bin'), host=backup['PGHOST_HELPER'], port=5432,
         database=backup['PGDATABASE'], user=backup['PGUSER_BACKUP'], password=backup['PGPASSWORD_BACKUP'])
@@ -365,10 +386,10 @@ def activate(revision, *, preflight=False):
         wait_for(lambda: read_only_acceptance(BASE, token, manifest))
         if host._alias_version() != receipt['aliasVersion']:
             raise ValueError('Lambda alias changed during section activation')
-        write_json(release / 'activation.json', {'status': 'activated', 'version': SECTION_VERSION,
+        write_json(release / 'activation.json', {'status': 'activated', 'version': manifest['version'],
             'revision': revision, 'image': manifest['image'], 'port': port, 'previousPort': old_port,
             'previousRevision': previous['revision'], 'previousImage': previous['image'],
-            'previousCompose': 'compose.relationship-cutover-enabled.json',
+            'previousCompose': predecessor_compose(manifest),
             'backupFile': receipt['backupFile'], 'backupSha256': receipt['backupSha256'],
             'liveMigrationsApplied': False, 'relationshipWrites': True,
             'smoke': smoke, 'activatedAt': datetime.now(timezone.utc).isoformat()})
@@ -392,7 +413,7 @@ def rollback(revision, *, preflight=False):
     path = release / 'release.json'
     host._trusted_file(path, 0o600)
     manifest = parse_manifest(path.read_bytes())
-    if manifest['schemaVersion'] != 4 or manifest['revision'] != revision:
+    if manifest['schemaVersion'] not in SAME_SCHEMA_RELEASES or manifest['revision'] != revision:
         raise ValueError('rollback accepts only this exact section release')
     receipt = verified_receipt(release, manifest, require_current=False)
     activation = release / 'activation.json'

@@ -59,6 +59,32 @@ class SectionReleaseContractTest(unittest.TestCase):
             command.assert_not_called()
 
 
+    def test_exact_todoist_lifecycle_successor_keeps_sections_and_schema(self):
+        import section_release
+        previous = self.candidate()
+        candidate = release_contract.build_todoist_lifecycle_manifest(
+            revision='1' * 40, image=release_contract.IMAGE_PREFIX + '2' * 64,
+            migrations_dir=ROOT / 'migrations', predecessor=previous)
+        self.assertEqual(candidate['schemaVersion'], 5)
+        self.assertEqual(candidate['version'], '0.15.0')
+        self.assertEqual(candidate['migrations'], previous['migrations'])
+        self.assertEqual(section_release.predecessor_compose(candidate), 'compose.generated.json')
+        self.assertEqual(section_release.predecessor_compose(previous), 'compose.relationship-cutover-enabled.json')
+        section_release.verify_predecessor(candidate, previous, previous)
+        changed = copy.deepcopy(previous)
+        changed['migrations']['009_tag_assignment_retention.sql'] = '0' * 64
+        with self.assertRaisesRegex(ValueError, 'migration'):
+            release_contract.verify_todoist_lifecycle_migrations(changed, ROOT / 'migrations')
+        with self.assertRaises(ValueError):
+            section_release.verify_predecessor(candidate, previous, self.previous)
+        with patch.object(host_candidate, '_require_installed_tools'), patch.object(
+            host_candidate, '_snapshot_manifest', return_value=(candidate, b'')), patch.object(
+            host_candidate, '_run') as command:
+            with self.assertRaises(host_candidate.CandidateFailure):
+                host_candidate.stage_candidate(pathlib.Path('/unused'))
+            command.assert_not_called()
+
+
 class SectionReadOnlyAcceptanceTest(unittest.TestCase):
     def test_section_smoke_uses_real_project_membership_and_tasks_without_mutations(self):
         import section_release
@@ -88,6 +114,19 @@ class SectionReadOnlyAcceptanceTest(unittest.TestCase):
         self.assertTrue(evidence['staleSectionRejected'])
         self.assertTrue(evidence['exactSectionTaskIntersection'])
         self.assertEqual(evidence['sectionCount'], 1)
+
+    def test_todoist_lifecycle_production_checks_only_passive_operational_routes(self):
+        import section_release
+        candidate = {'schemaVersion': 5, 'version': '0.15.0', 'revision': '1' * 40}
+        with patch.object(section_release, '_request', side_effect=[
+            (200, {'version': candidate['version'], 'revision': candidate['revision']}),
+            (200, {'status': 'healthy', 'component': 'lists-service'}),
+        ]) as request, patch.object(section_release, 'browser_acceptance') as browser:
+            evidence = section_release.read_only_acceptance('http://127.0.0.1:43240', None, candidate)
+        self.assertEqual(evidence['acceptanceProfile'], 'todoist-lifecycle-passive/v1')
+        self.assertEqual([call.args[1] for call in request.call_args_list], ['/version', '/health/heartbeat'])
+        self.assertFalse(any(call.kwargs for call in request.call_args_list))
+        browser.assert_not_called()
 
     def test_membership_and_task_mismatch_fail_honestly(self):
         import section_release

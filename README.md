@@ -207,6 +207,17 @@ archived. Todoist's archive is separate from task completion and retains
 completed history. See the [REST contract](docs/api.md#todoist-provider-contract)
 for the remaining provider concurrency limit.
 
+### Todoist lifecycle release
+
+Lists 0.15.0 extends 0.14.0 on the same nine PostgreSQL migrations. The
+protected same-schema controller validates the active predecessor manifest,
+exact OCI digest, database guards, backup checksum and scratch restore
+absence. It keeps the predecessor available for ingress rollback and
+requires a free alternate listener before preparation. The 0.15.0 production
+observations are limited to exact version and heartbeat. The lifecycle
+operations themselves are exercised in development. See the [operator
+sequence](docs/todoist-lifecycle-release.md).
+
 ## AWS secrets
 
 Create the runtime credentials and tenant catalogue:

@@ -16,7 +16,8 @@ python3 "$repo/deploy/ec2/release_contract.py" validate-manifest "$manifest" >/d
 host="${LISTS_RELEASE_HOST:-personal-projects}"
 [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]] || { echo 'invalid release host' >&2; exit 65; }
 operation=''
-if [[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$manifest")" == 0.14.0 ]]; then
+version="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$manifest")"
+if [[ "$version" == 0.14.0 || "$version" == 0.15.0 ]]; then
   operation='--prepare-section-release'
 fi
 staging="/tmp/life2-lists-release-$sha"

@@ -22,7 +22,7 @@ RUN apt-get -o Acquire::Retries=0 update \
         util-linux=2.38.1-5+deb12u4 util-linux-extra=2.38.1-5+deb12u4 \
         zlib1g=1:1.2.13.dfsg-1+deb12u1 \
     && rm -rf /var/lib/apt/lists/*
-ARG COMPONENT_VERSION=0.14.0
+ARG COMPONENT_VERSION=0.15.0
 ARG LIFE2_RELEASE_REVISION=development
 LABEL org.opencontainers.image.version=$COMPONENT_VERSION \
       org.opencontainers.image.revision=$LIFE2_RELEASE_REVISION

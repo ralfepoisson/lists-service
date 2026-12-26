@@ -1,0 +1,43 @@
+# Todoist lifecycle deployment and rollback
+
+Lists 0.15.0 retains the 0.14.0 section capability, migrations 001–009, existing
+credential roles and browser routes. Its approved functional change is guarded
+project archive and individual task deletion with explicit acknowledgement of
+Todoist's potentially irreversible subtask cascade. Publish the exact
+development-qualified tag only under fresh release authorization.
+
+The manifest uses schema 5 and binds the exact accepted 0.14.0 revision,
+immutable image and migration bytes. `LISTS_TODOIST_PREDECESSOR_MANIFEST`
+must point to the protected 0.14.0 manifest. Run the existing
+`scripts/publish-ec2-candidate.sh` gate from reviewed clean `main`.
+Review the successor host-tool diff and install it through the existing
+root-controlled procedure only when authorized. Retain the current host
+tool files under their existing owner-controlled backup procedure.
+
+The existing same-schema section prepare, activate and rollback commands
+select the new profile by manifest schema. Preparation verifies the actual
+0.14.0 listener, image, relationship guards, route and nine-migration ledger.
+It stops before any staging effect if the alternate listener is occupied.
+Preserve the exact listening generations, including older rollback artifacts,
+until their ownership, admissible disposition and replacement rollback have
+been independently verified. Do not select another port or remove a retained
+runtime to pass the gate. Preparation verifies the backup and rehearses
+migrations only in an isolated scratch restore, twice, with exact cleanup
+readback. No live database migration is required.
+
+Only passive `/version` and `/health/heartbeat` HTTP checks run against the
+candidate and public production route for schema 5. The readiness result
+retains its native protected database/provider checks. Functional, authentication
+and browser gates run in development. Activation retains the exact 0.14.0
+runtime and original ingress configuration, leaves the alias unchanged, and
+restores the original ingress if the public candidate readback fails. A verified
+rollback restores 0.14.0 ingress and confirms its public version and heartbeat.
+It cannot recover any Todoist tasks already deleted by an authorized user.
+
+Deploy Lists first, then the matching Webapp lifecycle copy and the MCP
+successor on its qualified lineage. Webapp development uses the established
+same-origin Lists proxy. Production Webapp uses the existing Lists HTTPS
+origin and CORS. Keep the frontend/MCP deployment coordinated with the API so
+only the confirmed action is offered. If rollback is required, restore MCP and
+Webapp consumer versions alongside Lists and reconcile any user operation
+whose provider outcome is uncertain.

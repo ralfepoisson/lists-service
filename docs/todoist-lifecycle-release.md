@@ -17,20 +17,22 @@ tool files under their existing owner-controlled backup procedure.
 The existing same-schema section prepare, activate and rollback commands
 select the new profile by manifest schema. Preparation verifies the actual
 0.14.0 listener, image, relationship guards, route and nine-migration ledger.
-It stops before any staging effect if the alternate listener is occupied.
-Preserve the exact listening generations, including older rollback artifacts,
-until their ownership, admissible disposition and replacement rollback have
-been independently verified. Do not select another port or remove a retained
-runtime to pass the gate. Preparation verifies the backup and rehearses
-migrations only in an isolated scratch restore, twice, with exact cleanup
-readback. No live database migration is required.
+Only schema 5 reserves `127.0.0.1:43242`. The two existing release listeners
+on 43240 and 43241 stay owned by their current generations. Preparation
+checks the new listener before staging, requires Docker to bind that exact
+loopback address, and fails if another process owns it. Do not select another
+port or stop either retained runtime. Preparation verifies the backup and
+rehearses migrations only in an isolated scratch restore, twice, with exact
+cleanup readback. No live database migration is required.
 
 Only passive `/version` and `/health/heartbeat` HTTP checks run against the
 candidate and public production route for schema 5. The readiness result
 retains its native protected database/provider checks. Functional, authentication
-and browser gates run in development. Activation retains the exact 0.14.0
-runtime and original ingress configuration, leaves the alias unchanged, and
-restores the original ingress if the public candidate readback fails. A verified
+and browser gates run in development. Activation verifies the two root Apache proxy directives for Lists and
+changes only their exact target to `127.0.0.1:43242`. It retains the exact
+0.14.0 runtime and original ingress bytes, preserves the older 0.13.0
+generation, leaves the alias unchanged, and restores the original ingress
+if the public candidate readback fails. A verified
 rollback restores 0.14.0 ingress and confirms its public version and heartbeat.
 It cannot recover any Todoist tasks already deleted by an authorized user.
 

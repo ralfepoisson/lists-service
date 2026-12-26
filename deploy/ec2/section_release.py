@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Protected, read-only admission and blue/green activation of Lists 0.14.0.
+"""Protected same-schema admission and activation for Lists sections and Todoist lifecycle.
 
-This successor retains the exact 0.13.0 database and write mode. Migrations
-are replayed only against the disposable backup restore, never the live DB.
+The current database and relationship writes remain in place. The controller
+replays migrations only against a disposable backup restore.
 """
 
 import argparse
@@ -12,6 +12,7 @@ import json
 import os
 import pathlib
 import re
+import socket
 from datetime import datetime, timezone
 from urllib.parse import quote, urlsplit
 
@@ -199,6 +200,44 @@ def acceptance_token(release, manifest):
     return load_token(release / 'acceptance.jwt')
 
 
+def successor_port(manifest, retained_port):
+    if retained_port not in host.PORTS:
+        raise ValueError('retained Lists listener is outside the original release pair')
+    if manifest['schemaVersion'] == 5:
+        return host.TODOIST_LIFECYCLE_PORT
+    other, = set(host.PORTS) - {retained_port}
+    return other
+
+
+def render_route(original, manifest, retained_port, port):
+    if port != successor_port(manifest, retained_port):
+        raise ValueError('Lists successor listener differs from the release profile')
+    if manifest['schemaVersion'] != 5:
+        return host.render_ingress_upgrade(original, port)
+    if original.count(b'ServerName lists.life-sqrd.com') != 1:
+        raise ValueError('expected the exact Lists VirtualHost')
+    current_target = f'http://127.0.0.1:{retained_port}/'.encode()
+    rules = re.findall(rb'(?m)^[ \t]*(ProxyPass(?:Reverse)?)[ \t]+/[ \t]+([^ \t\r\n]+)', original)
+    if sorted(rules) != [(b'ProxyPass', current_target), (b'ProxyPassReverse', current_target)]:
+        raise ValueError('root proxy and reverse rules do not match the retained Lists listener')
+    if original.count(current_target) != 2:
+        raise ValueError('unexpected duplicate Lists route target')
+    return original.replace(current_target, f'http://127.0.0.1:{port}/'.encode())
+
+
+def require_listener_available(manifest, port):
+    if manifest['schemaVersion'] == 5:
+        if port != host.TODOIST_LIFECYCLE_PORT:
+            raise ValueError('unexpected Todoist lifecycle listener')
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+                listener.bind(('127.0.0.1', port))
+        except OSError as error:
+            raise ValueError(f'The Todoist lifecycle loopback port {port} is not available') from error
+    elif host._available_port() != port:
+        raise ValueError('the alternate Lists listener is not free')
+
+
 def inspect_predecessor(manifest):
     previous = host.APP_ROOT / 'releases' / manifest['predecessor']['revision']
     host._protected_directory(previous, 0o700)
@@ -229,9 +268,8 @@ def inspect_predecessor(manifest):
         raise ValueError('retained ingress ownership differs')
     host._trusted_file(SITE, 0o644)
     original = SITE.read_bytes()
-    # The existing strict renderer verifies the sole Lists hostname and both targets.
-    other, = set(host.PORTS) - {port}
-    changed = host.render_ingress_upgrade(original, other)
+    other = successor_port(manifest, port)
+    changed = render_route(original, manifest, port, other)
     return retained, name, port, other, original, changed
 
 
@@ -249,8 +287,7 @@ def prepare(staged):
     if manifest['schemaVersion'] not in SAME_SCHEMA_RELEASES:
         raise ValueError('section admission requires its dedicated same-schema release')
     previous, ingress, old_port, port, original, _ = inspect_predecessor(manifest)
-    if host._available_port() != port:
-        raise ValueError('the alternate Lists listener is not free')
+    require_listener_available(manifest, port)
     release = host.APP_ROOT / 'releases' / manifest['revision']
     release.mkdir(mode=0o700, exist_ok=True)
     host._protected_directory(release, 0o700)
@@ -261,7 +298,8 @@ def prepare(staged):
     host._write_or_verify_bytes(release / 'apache-before.conf', original)
     compose_path = release / 'compose.generated.json'
     compose = host.render_compose(image=manifest['image'], runtime_env=str(shared / 'runtime.env'),
-        migration_env=str(shared / 'migration.env'), port=port, ingress_network=ingress, relationship_writes=True)
+        migration_env=str(shared / 'migration.env'), port=port, ingress_network=ingress, relationship_writes=True,
+        todoist_lifecycle=manifest['schemaVersion'] == 5)
     write_json(compose_path, compose)
     project = 'life2-lists-' + manifest['revision'][:12]
     host._compose(project, compose_path, 'config', '--quiet')
@@ -367,7 +405,8 @@ def activate(revision, *, preflight=False):
         raise ValueError('Lists Apache configuration changed since admission')
     host._trusted_file(release / 'compose.generated.json', 0o600)
     expected_compose = host.render_compose(image=manifest['image'], runtime_env=str(shared / 'runtime.env'),
-        migration_env=str(shared / 'migration.env'), port=port, ingress_network=ingress, relationship_writes=True)
+        migration_env=str(shared / 'migration.env'), port=port, ingress_network=ingress, relationship_writes=True,
+        todoist_lifecycle=manifest['schemaVersion'] == 5)
     if json.loads((release / 'compose.generated.json').read_text()) != expected_compose:
         raise ValueError('section candidate compose identity differs')
     verify_running(manifest, port)
@@ -429,7 +468,7 @@ def rollback(revision, *, preflight=False):
     previous = parse_manifest(previous_path.read_bytes())
     verify_predecessor(manifest, previous, previous)
     old_port, port = receipt.get('previousPort'), receipt.get('port')
-    if old_port not in host.PORTS or port not in host.PORTS or old_port == port:
+    if port != successor_port(manifest, old_port):
         raise ValueError('rollback listener identity differs')
     verify_running(previous, old_port)
     verify_running(manifest, port)
@@ -440,7 +479,7 @@ def rollback(revision, *, preflight=False):
     path = release / 'apache-before.conf'
     host._trusted_file(path, 0o600)
     original = path.read_bytes()
-    changed = host.render_ingress_upgrade(original, port)
+    changed = render_route(original, manifest, old_port, port)
     host._trusted_file(SITE, 0o644)
     if SITE.read_bytes() != changed:
         raise ValueError('current Lists ingress differs; do not overwrite a newer route')

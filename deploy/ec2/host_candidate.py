@@ -31,14 +31,19 @@ INSTALLED_ROOT = pathlib.Path("/usr/local/libexec/life2-lists")
 DOCKER = "/usr/bin/docker"
 AWS = "/usr/bin/aws"
 PORTS = (43240, 43241)
+TODOIST_LIFECYCLE_PORT = 43242
 
 
 class CandidateFailure(Exception):
     pass
 
 
-def render_compose(*, image, runtime_env, migration_env, port, ingress_network=None, relationship_writes=None):
-    valid_port = port in PORTS or (port is None and relationship_writes is False)
+def render_compose(*, image, runtime_env, migration_env, port, ingress_network=None,
+                   relationship_writes=None, todoist_lifecycle=False):
+    if todoist_lifecycle:
+        valid_port = port == TODOIST_LIFECYCLE_PORT and relationship_writes is True
+    else:
+        valid_port = port in PORTS or (port is None and relationship_writes is False)
     if not isinstance(image, str) or not re.fullmatch(
         re.escape(IMAGE_PREFIX) + r"[0-9a-f]{64}", image
     ) or not valid_port:

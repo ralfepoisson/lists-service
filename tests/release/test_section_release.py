@@ -85,6 +85,58 @@ class SectionReleaseContractTest(unittest.TestCase):
             command.assert_not_called()
 
 
+    def test_schema_five_routes_only_lists_to_its_dedicated_loopback_port(self):
+        import section_release
+        candidate = release_contract.build_todoist_lifecycle_manifest(
+            revision='1' * 40, image=release_contract.IMAGE_PREFIX + '2' * 64,
+            migrations_dir=ROOT / 'migrations', predecessor=self.candidate())
+        retained_port = 43240
+        original = (b'ServerName lists.life-sqrd.com\nProxyPass / http://127.0.0.1:43240/ retry=0\n'
+                    b'ProxyPassReverse / http://127.0.0.1:43240/\n')
+        selected = section_release.successor_port(candidate, retained_port)
+        self.assertEqual(selected, 43242)
+        self.assertEqual(section_release.successor_port(self.candidate(), retained_port), 43241)
+        updated = section_release.render_route(original, candidate, retained_port, selected)
+        self.assertEqual(updated, original.replace(b':43240/', b':43242/'))
+        wrong = original.replace(b'ProxyPassReverse / http://127.0.0.1:43240/',
+                                 b'ProxyPassReverse / http://127.0.0.1:43241/')
+        for invalid in (wrong, original + b'ProxyPass / http://127.0.0.1:8888/\n',
+                        original.replace(b'lists.life-sqrd.com', b'other.life-sqrd.com')):
+            with self.assertRaises(ValueError):
+                section_release.render_route(invalid, candidate, retained_port, selected)
+        with self.assertRaises(ValueError):
+            section_release.render_route(original, candidate, retained_port, 43241)
+
+        options = {
+            'image': candidate['image'], 'runtime_env': '/srv/apps/life2-lists/shared/runtime.env',
+            'migration_env': '/srv/apps/life2-lists/shared/migration.env',
+            'port': selected, 'relationship_writes': True,
+        }
+        compose = host_candidate.render_compose(**options, todoist_lifecycle=True)
+        self.assertEqual(compose['services']['api']['ports'], ['127.0.0.1:43242:3000'])
+        with self.assertRaises(ValueError):
+            host_candidate.render_compose(**options)
+        with self.assertRaises(ValueError):
+            host_candidate.render_compose(**{**options, 'port': 43241}, todoist_lifecycle=True)
+        with self.assertRaises(ValueError):
+            host_candidate.render_compose(**{**options, 'relationship_writes': False},
+                                          todoist_lifecycle=True)
+
+    def test_schema_five_listener_reservation_checks_only_the_dedicated_port(self):
+        import section_release
+        candidate = {'schemaVersion': 5}
+        with patch.object(host_candidate, '_available_port') as legacy, patch.object(
+            section_release.socket, 'socket') as listener:
+            binder = listener.return_value.__enter__.return_value
+            section_release.require_listener_available(candidate, 43242)
+            binder.bind.assert_called_once_with(('127.0.0.1', 43242))
+            legacy.assert_not_called()
+            binder.bind.side_effect = OSError('in use')
+            with self.assertRaisesRegex(ValueError, '43242'):
+                section_release.require_listener_available(candidate, 43242)
+
+
+
 class SectionReadOnlyAcceptanceTest(unittest.TestCase):
     def test_section_smoke_uses_real_project_membership_and_tasks_without_mutations(self):
         import section_release

@@ -524,7 +524,7 @@ status codes are in [the API guide](docs/api.md).
   traces are never returned.
 - Logs are structured JSON and contain correlation/operation/timing metadata,
   not tokens, full Alexa requests, or item content at normal log levels.
-- Task Lists deletion requires explicit cascade acknowledgement. Project archive keeps completed history. Shopping removal and Clear Completed stay held.
+- Task Lists deletion requires explicit cascade acknowledgement. Project archive is held while Todoist lacks an atomic zero-open guard. Shopping removal and Clear Completed stay held.
 - Neither Terraform nor repository files contain real secret values.
 
 ## Troubleshooting

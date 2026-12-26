@@ -2,8 +2,9 @@
 
 Lists 0.15.0 retains the 0.14.0 section capability, migrations 001–009, existing
 credential roles and browser routes. Its approved functional change is guarded
-project archive and individual task deletion with explicit acknowledgement of
-Todoist's potentially irreversible subtask cascade. Publish the exact
+archive eligibility checks and individual task deletion with explicit acknowledgement of
+Todoist's potentially irreversible subtask cascade. The archive endpoint returns a
+conflict until Todoist can enforce zero open tasks atomically. Publish the exact
 development-qualified tag only under fresh release authorization.
 
 The manifest uses schema 5 and binds the exact accepted 0.14.0 revision,

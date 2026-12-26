@@ -327,25 +327,25 @@ describe('TodoistTaskListRepository', () => {
   const archivePaths = (transport: ScriptedTransport): string[] =>
     transport.requests.map((request) => `${request.method} ${new URL(request.url).pathname}`);
 
-  it('archives an otherwise untouched project after complete membership and open task reads', async () => {
+  it('keeps an empty project active when Todoist cannot guard the archive against concurrent writes', async () => {
     const transport = new ScriptedTransport([
       json(project),
       json({ results: [project], next_cursor: 'more-projects' }),
       json({ results: [], next_cursor: null }),
       json({ results: [], next_cursor: 'more-tasks' }),
       json({ results: [], next_cursor: null }),
-      json({ results: [], next_cursor: null }),
-      json(project)
+      json({ results: [], next_cursor: null })
     ]);
-    await expect(createRepository(transport).archiveTaskList('list-1')).resolves.toBeUndefined();
+    await expect(createRepository(transport).archiveTaskList('list-1')).rejects.toMatchObject({
+      code: 'TODOIST_PROJECT_ARCHIVE_CONCURRENCY_UNVERIFIABLE'
+    });
     expect(archivePaths(transport)).toEqual([
       'GET /api/v1/projects/list-1',
       'GET /api/v1/projects',
       'GET /api/v1/projects',
       'GET /api/v1/tasks',
       'GET /api/v1/tasks',
-      'GET /api/v1/tasks',
-      'POST /api/v1/projects/list-1/archive'
+      'GET /api/v1/tasks'
     ]);
     const taskQueries = transport.requests
       .slice(3, 6)

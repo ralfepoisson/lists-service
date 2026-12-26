@@ -10,6 +10,7 @@ import {
   TaskListNotFoundError,
   TaskNotFoundError,
   TaskSectionNotFoundError,
+  TodoistProjectArchiveConcurrencyError,
   TodoistProjectOpenTasksError,
   TodoistProjectSubprojectsError,
   UpstreamError,
@@ -89,12 +90,12 @@ export class TodoistTaskListRepository implements TaskListRepository {
       throw new TodoistProjectSubprojectsError();
     }
     // A second authoritative sweep catches tasks that appeared during the first.
-    // Todoist has no atomic check-and-archive, so issue the one write immediately.
+    // The provider must enforce the zero-open condition at the time of any archive.
     for (let verification = 0; verification < 2; verification += 1) {
       const openTasks = await this.listActiveTasks(listId, true);
       if (openTasks.length > 0) throw new TodoistProjectOpenTasksError(openTasks.length);
     }
-    await this.client.post(`/projects/${encodeURIComponent(listId)}/archive`);
+    throw new TodoistProjectArchiveConcurrencyError();
   }
 
   async listSections(listId: string): Promise<TaskListSection[]> {

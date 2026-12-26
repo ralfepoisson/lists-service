@@ -62,13 +62,14 @@ verified on 2026-07-31.
   legacy `X-Confirm-Destructive-Action: true` header without a JSON body.
   Lists verifies active project scope, rejects Inbox and active subprojects,
   and checks all open pages, including open subtasks and recurring tasks.
-  A second full open-task check immediately precedes native archive.
+  A second full open-task check detects tasks added during the initial read.
   Open tasks return `409 TODOIST_PROJECT_HAS_OPEN_TASKS`; active subprojects
   return `409 TODOIST_PROJECT_HAS_SUBPROJECTS`. Missing or repeated cursors,
   duplicated task/project IDs, unreadable data, or mismatched scope prevent
-  archive. Todoist offers no atomic zero-open precondition. Other clients can
-  still write between the final check and provider archive. Success returns
-  `200` with `data.archived=true` and preserves completed history.
+  archive. Even with zero observed open tasks, Lists returns
+  `409 TODOIST_PROJECT_ARCHIVE_CONCURRENCY_UNVERIFIABLE`. Todoist has no
+  atomic zero-open precondition and other clients can still write after the
+  final check. Lists leaves the project and task history untouched.
 - Clear Completed stays unavailable. Explicit completion and reopen keep their
   own routes. For an ambiguous mutation outcome, inspect the exact provider
   item/project state before retrying. REST logs retain request ID, operation

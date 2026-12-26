@@ -14,6 +14,7 @@ export type ApplicationErrorCode =
   | 'TODOIST_NOT_CONNECTED'
   | 'TODOIST_PROJECT_HAS_OPEN_TASKS'
   | 'TODOIST_PROJECT_HAS_SUBPROJECTS'
+  | 'TODOIST_PROJECT_ARCHIVE_CONCURRENCY_UNVERIFIABLE'
   | 'AUTHORIZATION_FORBIDDEN'
   | 'PROVIDER_RETENTION_REQUIRED'
   | 'RELATIONSHIP_WRITES_PAUSED'
@@ -132,6 +133,16 @@ export class TodoistProjectOpenTasksError extends ApplicationError {
     super(
       'TODOIST_PROJECT_HAS_OPEN_TASKS',
       `Todoist reports ${openCount} open tasks. Resolve or move them individually before archiving the project.`,
+      409
+    );
+  }
+}
+
+export class TodoistProjectArchiveConcurrencyError extends ApplicationError {
+  constructor() {
+    super(
+      'TODOIST_PROJECT_ARCHIVE_CONCURRENCY_UNVERIFIABLE',
+      'Todoist cannot guarantee zero open tasks at archive time. The project remains active.',
       409
     );
   }

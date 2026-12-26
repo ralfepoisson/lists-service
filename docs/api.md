@@ -48,16 +48,32 @@ verified on 2026-07-31.
 - `GET|POST /v1/task-lists` lists the connected tenant's existing Todoist
   projects or creates a new Todoist project.
 - `GET|POST /v1/task-lists/{listId}/tasks` lists or creates scoped tasks;
-  `PATCH` and `/complete` provide edit and completion. The individual `DELETE`
-  returns409 `PROVIDER_RETENTION_REQUIRED` and retains the original task ID.
+  `PATCH` and `/complete` provide edit and completion.
+- `DELETE /v1/task-lists/{listId}/tasks/{taskId}` requires both
+  `{"confirmed": true, "acknowledgeCascade": true}`. Warn the user before
+  confirmation. Todoist deletes the exact task and all its subtasks, which
+  may be irreversible. The subtask set may change before provider execution.
+  Lists validates the project and task IDs with the acting tenant's
+  connection and returns `200` with `data.deleted=true` after the native
+  DELETE succeeds. Lists issues the DELETE once per confirmed request.
 - `PUT /v1/task-lists/{listId}/tasks/order` requires an exact active-task ID
   permutation and sends one Todoist `item_reorder` sync command.
-- `DELETE /v1/task-lists/{listId}` retains the former confirmation requirement
-  and returns409 `PROVIDER_RETENTION_REQUIRED` for confirmed requests. It keeps
-  original project and task states before the former complete-then-archive flow.
-  Todoist exposes a project-level archive and unarchive, while task deletion has
-  no exact identity restore. [Todoist API](https://developer.todoist.com/api/v1/),
-  [Todoist task documentation](https://www.todoist.com/help/todoist/features/introduction-to-tasks-080OAXric).
+- `DELETE /v1/task-lists/{listId}` accepts `{"confirmed": true}` or the
+  legacy `X-Confirm-Destructive-Action: true` header without a JSON body.
+  Lists verifies active project scope, rejects Inbox and active subprojects,
+  and checks all open pages, including open subtasks and recurring tasks.
+  A second full open-task check immediately precedes native archive.
+  Open tasks return `409 TODOIST_PROJECT_HAS_OPEN_TASKS`; active subprojects
+  return `409 TODOIST_PROJECT_HAS_SUBPROJECTS`. Missing or repeated cursors,
+  duplicated task/project IDs, unreadable data, or mismatched scope prevent
+  archive. Todoist offers no atomic zero-open precondition. Other clients can
+  still write between the final check and provider archive. Success returns
+  `200` with `data.archived=true` and preserves completed history.
+- Clear Completed stays unavailable. Explicit completion and reopen keep their
+  own routes. For an ambiguous mutation outcome, inspect the exact provider
+  item/project state before retrying. REST logs retain request ID, operation
+  and status without task text or credentials; native Todoist owns provider
+  activity. [Todoist API](https://developer.todoist.com/api/v1/).
 - `GET /v1/loops?status=open|closed|all` defaults to open and lists only the
   verified JWT tenant's Lists-owned records. `GET /v1/loops/{loopId}` reads one
   such record. Migration `005_loop_asset_references.sql` widens only the existing
@@ -143,15 +159,14 @@ no-store`.
 
 The implementation was checked against the
 [official Todoist API v1 reference](https://developer.todoist.com/api/v1/) on
-2026-07-31:
+2026-12-26:
 
 - base URL: `https://api.todoist.com/api/v1`;
 - authentication: `Authorization: Bearer <token>`;
 - task-list discovery: cursor-paginated `GET /projects`; each returned Todoist
   project is a Life2 `TaskList`, ordered by provider `child_order`;
 - task-list creation: `POST /projects`;
-- task-list archival: `POST /projects/{project_id}/archive` after active tasks
-  close successfully; Inbox archival is refused;
+- task-list archival: `POST /projects/{project_id}/archive` after complete open-task checks; the provider has no atomic precondition.
 - active project tasks: `GET /tasks?project_id=...`, cursor-paginated as
   `results` plus `next_cursor`;
 - task creation: `POST /tasks` with `content` and `project_id`;

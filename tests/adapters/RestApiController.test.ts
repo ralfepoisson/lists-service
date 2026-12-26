@@ -1108,8 +1108,8 @@ describe('RestApiController', () => {
     expect(created.statusCode).toBe(201);
     expect(JSON.parse(updated.body).data).toMatchObject({ content: 'Oat milk', position: 1 });
     expect(fixture.taskListRepository.completedIds).toContain('task-1');
-    expect(held.statusCode).toBe(409);
-    expect(JSON.parse(held.body).error.code).toBe('PROVIDER_RETENTION_REQUIRED');
+    expect(held.statusCode).toBe(400);
+    expect(JSON.parse(held.body).error.code).toBe('DESTRUCTIVE_ACTION_NOT_CONFIRMED');
     expect(fixture.taskListRepository.deletedIds).toEqual([]);
     expect(JSON.parse(listed.body).meta.count).toBe(3);
   });
@@ -1132,7 +1132,7 @@ describe('RestApiController', () => {
     ]);
   });
 
-  it('holds confirmed compound task-list retirement before completing or archiving', async () => {
+  it('refuses to archive a project with open tasks', async () => {
     const fixture = new RestControllerFixture();
     const headers = { authorization: 'Bearer life2-tenant' };
 
@@ -1149,10 +1149,59 @@ describe('RestApiController', () => {
 
     expect(rejected.statusCode).toBe(400);
     expect(deleted.statusCode).toBe(409);
-    expect(JSON.parse(deleted.body).error.code).toBe('PROVIDER_RETENTION_REQUIRED');
+    expect(JSON.parse(deleted.body).error.code).toBe('TODOIST_PROJECT_HAS_OPEN_TASKS');
     expect(fixture.taskListRepository.completedIds).toEqual([]);
     expect(fixture.requestedTenantIds).toEqual([]);
     expect(fixture.taskListRepository.archivedIds).toEqual([]);
+  });
+
+  it('requires literal deletion intent and cascade acknowledgement before deleting a task', async () => {
+    const fixture = new RestControllerFixture();
+    const headers = { authorization: 'Bearer life2-tenant' };
+    const deleteTask = async (confirmation: object): Promise<RestResponse> =>
+      fixture.controller.handle(
+        fixture.request({
+          path: '/v1/task-lists/list-1/tasks/task-1',
+          method: 'DELETE',
+          headers,
+          body: JSON.stringify(confirmation)
+        })
+      );
+
+    for (const body of [
+      { confirmed: true },
+      { acknowledgeCascade: true },
+      { confirmed: true, acknowledgeCascade: 'true' },
+      { confirmed: false, acknowledgeCascade: true }
+    ]) {
+      const denied = await deleteTask(body);
+      expect(denied.statusCode).toBe(400);
+      expect(JSON.parse(denied.body).error.message).toContain('subtasks');
+    }
+    expect(fixture.requestedTenantIds).toEqual([]);
+    const deleted = await deleteTask({ confirmed: true, acknowledgeCascade: true });
+    expect(deleted.statusCode).toBe(200);
+    expect(JSON.parse(deleted.body).data).toEqual({ deleted: true });
+    expect(fixture.taskListRepository.deletedIds).toEqual(['task-1']);
+    expect(fixture.taskListRepository.completedIds).toEqual([]);
+  });
+
+  it('passes explicit JSON archive confirmation to the tenant service', async () => {
+    const fixture = new RestControllerFixture();
+    fixture.taskListRepository.tasks.length = 0;
+    const response = await fixture.controller.handle(
+      fixture.request({
+        path: '/v1/task-lists/list-1',
+        method: 'DELETE',
+        headers: { authorization: 'Bearer life2-tenant' },
+        body: JSON.stringify({ confirmed: true })
+      })
+    );
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body).data).toEqual({ archived: true });
+    expect(fixture.taskListRepository.archivedIds).toEqual(['list-1']);
+    expect(fixture.taskListRepository.completedIds).toEqual([]);
+    expect(fixture.taskListRepository.deletedIds).toEqual([]);
   });
 
   it('serves authenticated readiness', async () => {

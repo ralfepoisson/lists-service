@@ -10,6 +10,8 @@ import {
   TaskListNotFoundError,
   TaskNotFoundError,
   TaskSectionNotFoundError,
+  TodoistProjectOpenTasksError,
+  TodoistProjectSubprojectsError,
   UpstreamError,
   ValidationError
 } from '../../domain/errors.js';
@@ -72,6 +74,25 @@ export class TodoistTaskListRepository implements TaskListRepository {
     const project = await this.requireList(listId);
     if (project.inbox_project) {
       throw new ValidationError('The Todoist Inbox cannot be archived.');
+    }
+    const activeProjects = await this.collectPages(
+      '/projects',
+      { limit: '200' },
+      (value) => this.parseProjectHierarchy(value),
+      'results',
+      true
+    );
+    if (!activeProjects.some((candidate) => candidate.id === listId)) {
+      throw new TaskListNotFoundError();
+    }
+    if (activeProjects.some((candidate) => candidate.parentId === listId)) {
+      throw new TodoistProjectSubprojectsError();
+    }
+    // A second authoritative sweep catches tasks that appeared during the first.
+    // Todoist has no atomic check-and-archive, so issue the one write immediately.
+    for (let verification = 0; verification < 2; verification += 1) {
+      const openTasks = await this.listActiveTasks(listId, true);
+      if (openTasks.length > 0) throw new TodoistProjectOpenTasksError(openTasks.length);
     }
     await this.client.post(`/projects/${encodeURIComponent(listId)}/archive`);
   }
@@ -233,17 +254,19 @@ export class TodoistTaskListRepository implements TaskListRepository {
       if (this.isNotFound(error)) throw new TaskNotFoundError();
       throw error;
     }
-    if (task.project_id !== listId) {
+    if (task.id !== taskId || task.project_id !== listId) {
       throw new TaskNotFoundError();
     }
     return task;
   }
 
-  private async listActiveTasks(listId: string): Promise<TaskListTask[]> {
+  private async listActiveTasks(listId: string, requireComplete = false): Promise<TaskListTask[]> {
     const tasks = await this.collectPages<TodoistTask>(
       '/tasks',
       { project_id: listId, limit: '200' },
-      (value) => this.parseTask(value)
+      (value) => this.parseTask(value),
+      'results',
+      requireComplete
     );
     return tasks
       .map((task) => this.mapTask(task, false, listId))
@@ -270,13 +293,16 @@ export class TodoistTaskListRepository implements TaskListRepository {
       .sort((left, right) => left.position - right.position);
   }
 
-  private async collectPages<T>(
+  private async collectPages<T extends { readonly id: string }>(
     path: string,
     baseQuery: Readonly<Record<string, string>>,
     parser: (value: unknown) => T,
-    collectionProperty: 'items' | 'results' = 'results'
+    collectionProperty: 'items' | 'results' = 'results',
+    requireComplete = false
   ): Promise<T[]> {
     const collected: T[] = [];
+    const seenCursors = new Set<string>();
+    const seenIds = new Set<string>();
     let cursor: string | undefined;
     do {
       const payload = await this.client.get(path, {
@@ -286,14 +312,40 @@ export class TodoistTaskListRepository implements TaskListRepository {
       if (!this.isRecord(payload) || !Array.isArray(payload[collectionProperty])) {
         throw this.malformedResponse();
       }
-      collected.push(...payload[collectionProperty].map(parser));
+      for (const raw of payload[collectionProperty]) {
+        const item = parser(raw);
+        if (requireComplete && (!item.id || seenIds.has(item.id))) {
+          throw this.malformedResponse();
+        }
+        seenIds.add(item.id);
+        collected.push(item);
+      }
       const nextCursor = payload['next_cursor'];
-      if (nextCursor !== null && nextCursor !== undefined && typeof nextCursor !== 'string') {
+      if (
+        nextCursor !== null &&
+        typeof nextCursor !== 'string' &&
+        (requireComplete || nextCursor !== undefined)
+      ) {
         throw this.malformedResponse();
+      }
+      if (typeof nextCursor === 'string') {
+        if (!nextCursor || seenCursors.has(nextCursor)) throw this.malformedResponse();
+        seenCursors.add(nextCursor);
       }
       cursor = nextCursor ?? undefined;
     } while (cursor !== undefined);
     return collected;
+  }
+
+  private parseProjectHierarchy(value: unknown): { id: string; parentId: string | null } {
+    if (
+      !this.isRecord(value) ||
+      typeof value['id'] !== 'string' ||
+      (value['parent_id'] !== null && typeof value['parent_id'] !== 'string')
+    ) {
+      throw this.malformedResponse();
+    }
+    return { id: value['id'], parentId: value['parent_id'] };
   }
 
   private parseProject(value: unknown): TodoistProject {

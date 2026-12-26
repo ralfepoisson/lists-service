@@ -73,7 +73,7 @@ cloud "AWS" {
 
   package "Shared infrastructure adapters" as Infrastructure {
     component "Tenant Shopping repository\nconfigured project" as ShoppingRepository
-    component "Tenant Task Lists repository\nTodoist projects + tasks" as TaskListRepository
+    component "Tenant Task Lists repository\nTodoist exact task delete + guarded project archive" as TaskListRepository
     component "Tenant connection catalogue\naccountId -> token secret ref" as TenantCatalog
     component "TodoistProjectResolver\nresolve or create once" as ProjectResolver
     component "Typed Todoist client\n(timeout, pagination, retry)" as TodoistClient

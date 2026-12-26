@@ -12,6 +12,7 @@ import type { TenantTaskListServiceProvider } from '../../application/ports/Tena
 import {
   ApplicationError,
   DestructiveActionNotConfirmedError,
+  TodoistTaskDeletionNotConfirmedError,
   ProviderRetentionRequiredError,
   AuthorizationForbiddenError,
   RouteNotFoundError,
@@ -413,15 +414,37 @@ export class RestApiController {
 
   private async routeTaskLists(request: RestRequest, accountId: string): Promise<RestResponse> {
     if (request.method === 'DELETE') {
-      if (/^\/v1\/task-lists\/[^/]+$/u.test(request.path)) {
-        if (request.headers['x-confirm-destructive-action']?.toLocaleLowerCase('en-GB') !== 'true')
-          throw new DestructiveActionNotConfirmedError();
-        throw new ProviderRetentionRequiredError(
-          'Retiring this Todoist project would change its active tasks. The project and tasks were retained.'
-        );
+      const projectRoute = /^\/v1\/task-lists\/([^/]+)$/u.exec(request.path);
+      if (projectRoute !== null) {
+        const values = request.body === undefined ? undefined : this.parseObjectBody(request.body);
+        const confirmed =
+          values === undefined
+            ? request.headers['x-confirm-destructive-action']?.toLowerCase() === 'true'
+            : values['confirmed'] === true && Object.keys(values).length === 1;
+        if (!confirmed) throw new DestructiveActionNotConfirmedError();
+        const service = await this.taskListServices.forTenant(accountId);
+        await service.deleteTaskList(decodeURIComponent(projectRoute[1] as string), confirmed);
+        return this.success(200, { archived: true }, request.requestId);
       }
-      if (/^\/v1\/task-lists\/[^/]+\/tasks\/[^/]+$/u.test(request.path))
-        throw new ProviderRetentionRequiredError();
+      const taskDeleteRoute = /^\/v1\/task-lists\/([^/]+)\/tasks\/([^/]+)$/u.exec(request.path);
+      if (taskDeleteRoute !== null) {
+        const values = request.body === undefined ? {} : this.parseObjectBody(request.body);
+        if (
+          values['confirmed'] !== true ||
+          values['acknowledgeCascade'] !== true ||
+          Object.keys(values).length !== 2
+        ) {
+          throw new TodoistTaskDeletionNotConfirmedError();
+        }
+        const service = await this.taskListServices.forTenant(accountId);
+        await service.deleteTask(
+          decodeURIComponent(taskDeleteRoute[1] as string),
+          decodeURIComponent(taskDeleteRoute[2] as string),
+          true,
+          true
+        );
+        return this.success(200, { deleted: true }, request.requestId);
+      }
     }
     const taskListService = await this.taskListServices.forTenant(accountId);
     if (request.path === '/v1/task-lists' && request.method === 'GET') {

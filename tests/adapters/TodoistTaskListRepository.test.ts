@@ -308,6 +308,144 @@ describe('TodoistTaskListRepository', () => {
     expect(transport.requests[1]?.url).toContain('cursor=next');
   });
 
+  const project = {
+    id: 'list-1',
+    name: 'Home',
+    child_order: 1,
+    inbox_project: false,
+    parent_id: null
+  };
+  const recurringSubtask = {
+    id: 'task-1',
+    project_id: 'list-1',
+    section_id: null,
+    parent_id: 'task-parent',
+    content: 'Recurring subtask',
+    child_order: 1,
+    due: { is_recurring: true }
+  };
+  const archivePaths = (transport: ScriptedTransport): string[] =>
+    transport.requests.map((request) => `${request.method} ${new URL(request.url).pathname}`);
+
+  it('archives an otherwise untouched project after complete membership and open task reads', async () => {
+    const transport = new ScriptedTransport([
+      json(project),
+      json({ results: [project], next_cursor: 'more-projects' }),
+      json({ results: [], next_cursor: null }),
+      json({ results: [], next_cursor: 'more-tasks' }),
+      json({ results: [], next_cursor: null }),
+      json({ results: [], next_cursor: null }),
+      json(project)
+    ]);
+    await expect(createRepository(transport).archiveTaskList('list-1')).resolves.toBeUndefined();
+    expect(archivePaths(transport)).toEqual([
+      'GET /api/v1/projects/list-1',
+      'GET /api/v1/projects',
+      'GET /api/v1/projects',
+      'GET /api/v1/tasks',
+      'GET /api/v1/tasks',
+      'GET /api/v1/tasks',
+      'POST /api/v1/projects/list-1/archive'
+    ]);
+    const taskQueries = transport.requests
+      .slice(3, 6)
+      .map((request) => new URL(request.url).searchParams);
+    expect(
+      taskQueries.every(
+        (params) =>
+          params.get('project_id') === 'list-1' &&
+          !params.has('parent_id') &&
+          !params.has('section_id')
+      )
+    ).toBe(true);
+    expect(taskQueries[1]?.get('cursor')).toBe('more-tasks');
+  });
+
+  it.each([
+    [
+      'open recurring subtask on a later page',
+      [
+        json({ results: [], next_cursor: 'second' }),
+        json({ results: [recurringSubtask], next_cursor: null })
+      ],
+      'TODOIST_PROJECT_HAS_OPEN_TASKS'
+    ],
+    [
+      'task added after the project first appeared empty',
+      [
+        json({ results: [], next_cursor: null }),
+        json({ results: [recurringSubtask], next_cursor: null })
+      ],
+      'TODOIST_PROJECT_HAS_OPEN_TASKS'
+    ],
+    ['missing terminal cursor', [json({ results: [] })], 'UPSTREAM_UNAVAILABLE'],
+    [
+      'repeated cursor',
+      [json({ results: [], next_cursor: 'cycle' }), json({ results: [], next_cursor: 'cycle' })],
+      'UPSTREAM_UNAVAILABLE'
+    ],
+    [
+      'duplicate active task across pages',
+      [
+        json({ results: [recurringSubtask], next_cursor: 'second' }),
+        json({ results: [recurringSubtask], next_cursor: null })
+      ],
+      'UPSTREAM_UNAVAILABLE'
+    ],
+    [
+      'inaccessible open tasks',
+      [new Response(null, { status: 403 })],
+      'UPSTREAM_AUTHENTICATION_FAILED'
+    ]
+  ])('refuses project archive for %s', async (_title, responses, code) => {
+    const transport = new ScriptedTransport([
+      json(project),
+      json({ results: [project], next_cursor: null }),
+      ...responses
+    ]);
+    await expect(createRepository(transport).archiveTaskList('list-1')).rejects.toMatchObject({
+      code
+    });
+    expect(transport.requests.every((request) => request.method === 'GET')).toBe(true);
+  });
+
+  it('refuses native archive when it would archive an additional subproject', async () => {
+    const transport = new ScriptedTransport([
+      json(project),
+      json({
+        results: [project, { ...project, id: 'child', parent_id: project.id }],
+        next_cursor: null
+      })
+    ]);
+    await expect(createRepository(transport).archiveTaskList('list-1')).rejects.toMatchObject({
+      code: 'TODOIST_PROJECT_HAS_SUBPROJECTS'
+    });
+    expect(transport.requests.every((request) => request.method === 'GET')).toBe(true);
+  });
+
+  it('requires the exact task ID and project before making one provider DELETE', async () => {
+    const mismatch = new ScriptedTransport([
+      json(project),
+      json({ ...recurringSubtask, id: 'other-task' })
+    ]);
+    await expect(createRepository(mismatch).deleteTask('list-1', 'task-1')).rejects.toBeInstanceOf(
+      TaskNotFoundError
+    );
+    expect(mismatch.requests.every((request) => request.method === 'GET')).toBe(true);
+
+    const exact = new ScriptedTransport([
+      json(project),
+      json(recurringSubtask),
+      new Response(null, { status: 204 })
+    ]);
+    await expect(createRepository(exact).deleteTask('list-1', 'task-1')).resolves.toBeUndefined();
+    expect(archivePaths(exact)).toEqual([
+      'GET /api/v1/projects/list-1',
+      'GET /api/v1/tasks/task-1',
+      'DELETE /api/v1/tasks/task-1'
+    ]);
+  });
+
   it('creates a Todoist project as a task list', async () => {
     const transport = new ScriptedTransport([
       json({ id: 'project-1', name: 'Home', child_order: 1, inbox_project: false })

@@ -249,14 +249,43 @@ paths:
       - $ref: '#/components/parameters/ListId'
     delete:
       operationId: deleteTaskList
-      summary: Retain the task list and its active task states
+      summary: Archive an exact Todoist project
+      description: >
+        Requires JSON confirmation or the legacy confirmation header. Checks all
+        active tasks, including open subtasks and recurring tasks. Refuses Inbox,
+        subprojects, incomplete reads, and detected changes. Another Todoist client
+        can still change tasks between the final check and archive.
       tags: [Task Lists]
       parameters:
-        - $ref: '#/components/parameters/DestructiveConfirmation'
+        - name: X-Confirm-Destructive-Action
+          in: header
+          description: Legacy alternative to a JSON confirmation body.
+          schema: { type: string, const: 'true' }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirmed]
+              properties:
+                confirmed: { type: boolean, const: true }
       responses:
+        '200':
+          description: Project archived with completed history preserved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ArchiveFlagResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/AuthenticationRequired' }
-        '409': { $ref: '#/components/responses/ProviderRetentionRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Project has open tasks or active subprojects.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '502': { $ref: '#/components/responses/UpstreamError' }
+        '503': { $ref: '#/components/responses/UpstreamError' }
   /v1/task-lists/{listId}/sections:
     parameters:
       - $ref: '#/components/parameters/ListId'
@@ -410,11 +439,34 @@ paths:
         '503': { $ref: '#/components/responses/UpstreamError' }
     delete:
       operationId: deleteTaskListTask
-      summary: Retain the original provider task
+      summary: Delete an exact Todoist task and all its subtasks
+      description: >
+        The caller must explain the potentially irreversible cascade before
+        obtaining explicit consent. The subtask set can change before Todoist
+        processes the request. Reconcile any ambiguous result before retrying.
       tags: [Task Lists]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirmed, acknowledgeCascade]
+              properties:
+                confirmed: { type: boolean, const: true }
+                acknowledgeCascade: { type: boolean, const: true }
       responses:
+        '200':
+          description: Exact task deleted by Todoist, including its subtasks.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeleteFlagResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/AuthenticationRequired' }
-        '409': { $ref: '#/components/responses/ProviderRetentionRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502': { $ref: '#/components/responses/UpstreamError' }
+        '503': { $ref: '#/components/responses/UpstreamError' }
   /v1/task-lists/{listId}/tasks/{taskId}/complete:
     parameters:
       - $ref: '#/components/parameters/ListId'
@@ -1629,6 +1681,19 @@ components:
             deleted:
               type: boolean
               const: true
+        meta:
+          $ref: '#/components/schemas/Meta'
+    ArchiveFlagResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [archived]
+          properties:
+            archived: { type: boolean, const: true }
         meta:
           $ref: '#/components/schemas/Meta'
     CompleteItemResponse:

@@ -200,9 +200,12 @@ falls back to another tenant's token.
 
 Authenticated `/v1/task-lists` operations enumerate the connected tenant's
 existing Todoist projects, create projects, and let callers list, add, edit,
-complete and reorder their tasks. The REST retention hold covers task removal,
-clearing completed items and the compound project retirement action, including
-confirmed requests. Task IDs, task states and project state remain available.
+complete and reorder their tasks. Task Lists can delete an exact task and
+its subtasks after explicit confirmation and cascade acknowledgement. Only
+projects with zero open tasks and no visible active subprojects can be
+archived. Todoist's archive is separate from task completion and retains
+completed history. See the [REST contract](docs/api.md#todoist-provider-contract)
+for the remaining provider concurrency limit.
 
 ## AWS secrets
 
@@ -510,7 +513,7 @@ status codes are in [the API guide](docs/api.md).
   traces are never returned.
 - Logs are structured JSON and contain correlation/operation/timing metadata,
   not tokens, full Alexa requests, or item content at normal log levels.
-- Individual removal, clearing completed items and compound project retirement retain the provider records and return a specific hold.
+- Task Lists deletion requires explicit cascade acknowledgement. Project archive keeps completed history. Shopping removal and Clear Completed stay held.
 - Neither Terraform nor repository files contain real secret values.
 
 ## Troubleshooting

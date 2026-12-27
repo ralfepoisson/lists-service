@@ -4,6 +4,7 @@ import {
   ValidationError
 } from '../domain/errors.js';
 import { ItemContentPolicy } from '../domain/ItemContentPolicy.js';
+import type { TaskListSection } from '../domain/TaskListSection.js';
 import type { TaskList } from '../domain/TaskList.js';
 import { TaskListNamePolicy } from '../domain/TaskListNamePolicy.js';
 import type { TaskListTask } from '../domain/TaskListTask.js';
@@ -102,8 +103,20 @@ export class TaskListService {
     );
   }
 
-  async listTasks(listId: string, status: TaskStatus = 'active'): Promise<TaskListTask[]> {
-    return this.repository.listTasks(this.validateId(listId, 'task list'), status);
+  async listSections(listId: string): Promise<TaskListSection[]> {
+    return this.repository.listSections(this.validateId(listId, 'task list'));
+  }
+
+  async listTasks(
+    listId: string,
+    status: TaskStatus = 'active',
+    sectionId?: string
+  ): Promise<TaskListTask[]> {
+    return this.repository.listTasks(
+      this.validateId(listId, 'task list'),
+      status,
+      sectionId === undefined ? undefined : this.validateId(sectionId, 'section')
+    );
   }
 
   async createTask(

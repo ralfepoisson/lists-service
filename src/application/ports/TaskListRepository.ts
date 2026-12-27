@@ -1,3 +1,4 @@
+import type { TaskListSection } from '../../domain/TaskListSection.js';
 import type { TaskList } from '../../domain/TaskList.js';
 import type { TaskListTask } from '../../domain/TaskListTask.js';
 
@@ -18,7 +19,8 @@ export interface TaskListRepository {
   listTaskLists(): Promise<TaskList[]>;
   createTaskList(name: string): Promise<TaskList>;
   archiveTaskList(listId: string): Promise<void>;
-  listTasks(listId: string, status: TaskStatus): Promise<TaskListTask[]>;
+  listSections(listId: string): Promise<TaskListSection[]>;
+  listTasks(listId: string, status: TaskStatus, sectionId?: string): Promise<TaskListTask[]>;
   createTask(listId: string, content: string, idempotencyKey?: string): Promise<TaskListTask>;
   createComment(
     listId: string,

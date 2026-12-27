@@ -34,6 +34,10 @@ export class InMemoryTaskListRepository implements TaskListRepository {
     this.archivedIds.push(listId);
   }
 
+  async listSections(listId: string): Promise<Array<{ id: string; listId: string; name: string }>> {
+    return listId === 'list-1' ? [{ id: 'waiting', listId, name: 'Waiting' }] : [];
+  }
+
   async listTasks(listId: string, status: TaskStatus): Promise<TaskListTask[]> {
     return this.tasks.filter(
       (task) =>

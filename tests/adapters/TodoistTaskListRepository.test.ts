@@ -38,6 +38,146 @@ const createRepository = (transport: HttpTransport): TodoistTaskListRepository =
   );
 
 describe('TodoistTaskListRepository', () => {
+  it('lists only current project sections across real provider pagination shape', async () => {
+    const transport = new ScriptedTransport([
+      json({ id: 'project-1', name: 'Home', child_order: 1, inbox_project: false }),
+      json({
+        results: [{ id: 'section-2', project_id: 'project-1', name: 'Later', order_key: 'b' }],
+        next_cursor: 'page-2'
+      }),
+      json({
+        results: [{ id: 'section-1', project_id: 'project-1', name: 'Now', order_key: 'a' }],
+        next_cursor: null
+      })
+    ]);
+    expect(await createRepository(transport).listSections('project-1')).toEqual([
+      { id: 'section-1', listId: 'project-1', name: 'Now' },
+      { id: 'section-2', listId: 'project-1', name: 'Later' }
+    ]);
+    expect(transport.requests[1]?.url).toContain('/sections?project_id=project-1');
+    expect(transport.requests[2]?.url).toContain('cursor=page-2');
+  });
+
+  it('rejects a denied project before attempting to enumerate sections', async () => {
+    const transport = new ScriptedTransport([new Response('', { status: 404 })]);
+    await expect(createRepository(transport).listSections('other')).rejects.toBeInstanceOf(
+      TaskListNotFoundError
+    );
+    expect(transport.requests).toHaveLength(1);
+  });
+
+  it('rejects provider sections from another project instead of exposing them', async () => {
+    const transport = new ScriptedTransport([
+      json({ id: 'project-1', name: 'Home', child_order: 1, inbox_project: false }),
+      json({
+        results: [{ id: 'section-1', project_id: 'other', name: 'Private', section_order: 1 }],
+        next_cursor: null
+      })
+    ]);
+    await expect(createRepository(transport).listSections('project-1')).rejects.toThrow(
+      'malformed response'
+    );
+  });
+
+  it('intersects section membership with active tasks and retains normalized priority', async () => {
+    const transport = new ScriptedTransport([
+      json({ id: 'project-1', name: 'Home', child_order: 1, inbox_project: false }),
+      json({
+        results: [{ id: 'waiting', project_id: 'project-1', name: 'Waiting', section_order: 1 }],
+        next_cursor: null
+      }),
+      json({
+        results: [
+          {
+            id: 'one',
+            project_id: 'project-1',
+            section_id: 'waiting',
+            content: 'One',
+            child_order: 1,
+            priority: 4
+          },
+          {
+            id: 'two',
+            project_id: 'project-1',
+            section_id: 'other',
+            content: 'Two',
+            child_order: 2,
+            priority: 1
+          },
+          {
+            id: 'three',
+            project_id: 'project-1',
+            section_id: null,
+            content: 'Three',
+            child_order: 3,
+            priority: 2
+          }
+        ],
+        next_cursor: null
+      })
+    ]);
+    const tasks = await createRepository(transport).listTasks('project-1', 'active', 'waiting');
+    expect(
+      tasks.map((task) => ({ id: task.id, sectionId: task.sectionId, priority: task.priority }))
+    ).toEqual([{ id: 'one', sectionId: 'waiting', priority: 1 }]);
+  });
+
+  it('rejects missing or cross-project section before loading tasks', async () => {
+    const transport = new ScriptedTransport([
+      json({ id: 'project-1', name: 'Home', child_order: 1, inbox_project: false }),
+      json({ results: [], next_cursor: null })
+    ]);
+    await expect(
+      createRepository(transport).listTasks('project-1', 'active', 'stale')
+    ).rejects.toMatchObject({ code: 'TASK_SECTION_NOT_FOUND', httpStatus: 404 });
+    expect(transport.requests).toHaveLength(2);
+  });
+
+  it('returns an empty section collection honestly without loading tasks', async () => {
+    const transport = new ScriptedTransport([
+      json({ id: 'project-1', name: 'Home', child_order: 1, inbox_project: false }),
+      json({ results: [], next_cursor: null })
+    ]);
+    expect(await createRepository(transport).listSections('project-1')).toEqual([]);
+    expect(transport.requests).toHaveLength(2);
+  });
+
+  it('does not present a forbidden sections response as an empty collection', async () => {
+    const transport = new ScriptedTransport([
+      json({ id: 'project-1', name: 'Home', child_order: 1, inbox_project: false }),
+      new Response('', { status: 403 })
+    ]);
+    await expect(createRepository(transport).listSections('project-1')).rejects.toMatchObject({
+      code: 'UPSTREAM_AUTHENTICATION_FAILED'
+    });
+  });
+
+  it('keeps section membership filtering for completed history and all statuses', async () => {
+    for (const status of ['completed', 'all'] as const) {
+      const task = {
+        id: 'done',
+        project_id: 'project-1',
+        section_id: 'waiting',
+        content: 'Done',
+        child_order: 1
+      };
+      const transport = new ScriptedTransport([
+        json({ id: 'project-1', name: 'Home', child_order: 1, inbox_project: false }),
+        json({
+          results: [{ id: 'waiting', project_id: 'project-1', name: 'Waiting', order_key: 'a' }],
+          next_cursor: null
+        }),
+        ...(status === 'all' ? [json({ results: [], next_cursor: null })] : []),
+        json({ items: [task, { ...task, id: 'other', section_id: null }], next_cursor: null })
+      ]);
+      expect(
+        (await createRepository(transport).listTasks('project-1', status, 'waiting')).map(
+          (task) => task.id
+        )
+      ).toEqual(['done']);
+    }
+  });
+
   it('forwards stable idempotency keys on task creation and tenant-validated comments', async () => {
     const key = '123e4567-e89b-42d3-a456-426614174000';
     const project = { id: 'project-1', name: 'Home', child_order: 1, inbox_project: false };

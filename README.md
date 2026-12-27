@@ -27,6 +27,15 @@ comments remain Todoist-owned. A retry must retain its key and payload, and
 callers must retain durable action state. This boundary has unit coverage; real
 provider replay acceptance is separately required.
 
+Task Lists also exposes live project sections through
+`GET /v1/task-lists/{listId}/sections`. The response contains only `{id, listId, name}`
+for active sections of that currently visible project. Task reads accept optional
+`sectionId` and return only tasks in that section. The adapter verifies current
+project access and section membership; unavailable/deleted/moved sections return
+`TASK_SECTION_NOT_FOUND` (404), never an unfiltered fallback. Omit the query to
+preserve all-section behavior, including existing dashboards. Sections and task
+membership remain Todoist-owned; no section data is persisted by Lists.
+
 Task responses optionally include `priority` from 1 (highest) through
 4 (lowest). Todoist's inverse API scale is normalized at the adapter; an absent
 provider value stays omitted. No priority-write controls are added. Shopping,
@@ -63,6 +72,15 @@ nine real item mutations and return all nine through a confirming active-list
 read. On 8 August 2026, REST Lambda version 2 from commit `67e8ba7` passed
 direct candidate acceptance and canonical TLS/authenticated read verification
 in production. Alexa invocation and CI remain unverified.
+
+## Project-section production successor
+
+The scoped 0.14.0 release preserves the accepted 0.13.0 relationship schema,
+retention protections and runtime security pins. See the
+[protected same-schema release runbook](docs/ec2-sections-release-runbook.md)
+for exact predecessor checks, fresh backup/restore, read-only authenticated
+acceptance, immutable publication and routing rollback. Production activation
+still requires explicit human release authority and independent verification.
 
 ## Production URL contract
 
@@ -646,7 +664,6 @@ and adds a separately explicit, original-authority-bound disposable sentinel
 profile. Its narrower own-positive/foreign-namespace-negative evidence never
 claims a second principal's current owning access; see the candidate runbook.
 Normal authentication and owner filtering are unchanged.
-
 
 The protected relationship-retention rehearsal renders an archive-paused
 Compose preview without binding a host port. Both known Lists ports can

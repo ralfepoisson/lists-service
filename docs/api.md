@@ -239,3 +239,28 @@ Email delegations with `applicationId=life2-email-agents` additionally require
 `life2:task-dispatch`. They may only list Task Lists, read list tasks, create tasks,
 add comments, or complete tasks. Shopping, tags, list creation/deletion and task
 edit/deletion are denied even when the signature and tenant are valid.
+
+## Task List sections (0.13.0)
+
+`GET /v1/task-lists/{listId}/sections` requires the existing Life2 tenant principal.
+The tenant-selected provider token first resolves the exact project, then reads
+all active sections using Todoist `GET /sections?project_id={listId}&limit=200`
+and `next_cursor` pagination. Responses use the normal `data`/`meta` envelope:
+`data` is an array of `{id: string, listId: string, name: string}`. Empty sections
+are `[]`; provider denial/unavailability remains an error. Ordering uses current
+provider `order_key`, with legacy `section_order` support. This contract was
+checked against the [official Todoist API v1 reference](https://developer.todoist.com/api/v1/)
+on 24 December 2026. No provider mutation or new credential scope is introduced.
+
+`GET /v1/task-lists/{listId}/tasks?status=active&sectionId={sectionId}` optionally
+restricts active/completed/all task reads. Blank or temporary IDs return400.
+An absent or different-project section returns404 `TASK_SECTION_NOT_FOUND` before
+loading tasks. The provider collection must belong to the requested project;
+mismatched provider section/project data fails closed. Tasks expose optional
+`sectionId`; tasks outside a section omit it. Filtering intersects current task
+section membership with the requested status, retaining normalized priorities.
+Clients can further intersect the result with their existing priority filter.
+Omitting `sectionId` preserves the old response semantics and all-section default.
+No section/task copy, layout storage, or database migration is added. Dashboard
+configuration remains Webapp BFF-owned. Automation credentials remain forbidden;
+Email agents' fixed task-dispatch scope does not gain section discovery.

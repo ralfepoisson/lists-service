@@ -26,6 +26,7 @@ entity "Todoist Task / ShoppingListItem" as Item {
   * id : string <<provider identity>>
   --
   * projectId : string <<provider reference>>
+  sectionId : string [0..1, provider reference]
   * content : string
   description : string [0..1]
   * isCompleted : boolean
@@ -161,6 +162,15 @@ entity "Lists schema migration" as Migration {
   appliedAt : timestamptz
 }
 
+entity "Todoist Section / TaskListSection" as Section {
+  * id : string <<provider identity>>
+  --
+  * projectId : string <<provider reference>>
+  * name : string
+  order_key : string [legacy section_order supported]
+}
+Project ||--o{ Section : active sections read live
+Section |o--o{ Item : optional current membership
 Project ||--o{ Item : contains
 Connection ..> Project : token exposes existing lists
 Connection ||--|| TenantToken : references

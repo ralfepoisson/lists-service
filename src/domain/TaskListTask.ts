@@ -5,6 +5,7 @@ export class TaskListTask {
     readonly content: string,
     readonly isCompleted: boolean,
     readonly position: number,
-    readonly priority?: number
+    readonly priority?: number,
+    readonly sectionId?: string
   ) {}
 }

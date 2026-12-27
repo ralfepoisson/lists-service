@@ -280,3 +280,15 @@ Never drop tombstones as routine rollback or cleanup.
 Public heartbeat treats an intentional Todoist disconnection as disabled optional
 provider access and still probes the Lists-owned database. A connected provider
 failure remains unhealthy. Container process liveness remains separate `/health`.
+
+## Task List section reads
+
+The existing tenant TaskListService/TaskListRepository boundary now owns live
+section discovery and optional section filtering. REST derives the tenant from
+the authenticated principal, then TodoistTaskListRepository resolves the exact
+project with that tenant's token before enumerating its current active sections.
+A selected section must belong to that same project before task reads proceed.
+TaskListTask preserves optional provider section identity and priority; the
+adapter intersects current membership with active/completed/all status.
+Sections are transient provider projections. Webapp BFF retains dashboard layout
+configuration; no new Lists table, provider mutation or credential is introduced.

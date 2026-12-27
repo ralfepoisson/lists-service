@@ -268,8 +268,8 @@ def _retained_ingress_network(manifest):
 def stage_candidate(staged, *, calendar_owner_sentinel=False):
     _require_installed_tools()
     manifest, data = _snapshot_manifest(staged)
-    if manifest["schemaVersion"] == 3:
-        raise CandidateFailure("relationship predecessor requires separate scratch admission")
+    if manifest["schemaVersion"] in (3, 4):
+        raise CandidateFailure("successor requires separate protected admission")
     if manifest["schemaVersion"] == 2 and manifest["version"] != UPGRADE_VERSION:
         raise CandidateFailure("candidate must match the reviewed target patch version")
     if _run([AWS, "sts", "get-caller-identity", "--query", "Account", "--output", "text"]).decode().strip() != ACCOUNT:
@@ -700,11 +700,31 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("staged_manifest", type=pathlib.Path, nargs="?")
     parser.add_argument("--activate")
+    parser.add_argument("--prepare-section-release", action="store_true")
+    parser.add_argument("--activate-section-release")
+    parser.add_argument("--rollback-section-release")
+    parser.add_argument("--section-preflight", action="store_true")
     parser.add_argument("--prepare-relationship-retention", action="store_true", help="Rehearse release migration in a scratch restore without activating it")
     parser.add_argument("--calendar-owner-sentinel", action="store_true", help="Explicit limited Calendar profile; never equivalent to two-principal proof")
     args = parser.parse_args()
     try:
-        if args.prepare_relationship_retention:
+        if args.prepare_section_release or args.activate_section_release is not None or args.rollback_section_release is not None or args.section_preflight:
+            if args.activate is not None or args.prepare_relationship_retention or args.calendar_owner_sentinel:
+                raise CandidateFailure("select the dedicated section operation only")
+            import section_release
+            arguments = []
+            if args.prepare_section_release:
+                if args.staged_manifest is None or args.activate_section_release is not None or args.rollback_section_release is not None or args.section_preflight:
+                    raise CandidateFailure("select section preparation only")
+                arguments = ["--prepare", str(args.staged_manifest)]
+            elif args.staged_manifest is None and (args.activate_section_release is not None) != (args.rollback_section_release is not None):
+                arguments = ["--activate", args.activate_section_release] if args.activate_section_release is not None else ["--rollback", args.rollback_section_release]
+                if args.section_preflight:
+                    arguments.append("--preflight")
+            else:
+                raise CandidateFailure("select one section release operation")
+            section_release.main(arguments)
+        elif args.prepare_relationship_retention:
             if args.staged_manifest is None or args.activate is not None or args.calendar_owner_sentinel:
                 raise CandidateFailure("select the dedicated relationship rehearsal only")
             prepare_relationship_retention(args.staged_manifest)

@@ -33,9 +33,32 @@ def valid_manifest():
 class ReleaseContractTest(unittest.TestCase):
     def test_release_image_version_matches_package_and_manifest(self):
         version = json.loads((ROOT / "package.json").read_text())["version"]
-        self.assertEqual(ec2_contract.SECTION_VERSION, version)
+        self.assertEqual(ec2_contract.PACKING_VERSION, version)
         self.assertIn("ARG COMPONENT_VERSION=" + version, (ROOT / "Dockerfile").read_text())
         self.assertIn('--build-arg "COMPONENT_VERSION=$component_version"', (ROOT / "scripts/publish-ec2-candidate.sh").read_text())
+
+    def test_packing_manifest_adds_only_packing_to_the_sections_release(self):
+        image = ec2_contract.IMAGE_PREFIX
+        migrations = ROOT / "migrations"
+        calendar = ec2_contract.build_upgrade_manifest(
+            revision="a" * 40, image=image + "a" * 64, migrations_dir=migrations)
+        relationships = ec2_contract.build_relationship_manifest(
+            revision="b" * 40, image=image + "b" * 64, migrations_dir=migrations, predecessor=calendar)
+        sections = ec2_contract.build_section_manifest(
+            revision="c" * 40, image=image + "c" * 64, migrations_dir=migrations, predecessor=relationships)
+        packing = ec2_contract.build_packing_manifest(
+            revision="d" * 40, image=image + "d" * 64, migrations_dir=migrations, predecessor=sections)
+        self.assertEqual(packing["schemaVersion"], 5)
+        self.assertEqual(packing["version"], "0.16.0")
+        self.assertEqual(set(packing["migrations"]) - set(sections["migrations"]), {"010_packing_lists.sql"})
+        self.assertEqual(packing["predecessor"]["revision"], sections["revision"])
+        self.assertEqual(packing, ec2_contract.parse_manifest(json.dumps(packing)))
+        altered = sections | {"migrations": sections["migrations"] | {"009_tag_assignment_retention.sql": "f" * 64}}
+        for predecessor in (relationships, altered):
+            with self.subTest(version=predecessor["version"]), self.assertRaises(ValueError):
+                ec2_contract.build_packing_manifest(
+                    revision="d" * 40, image=image + "d" * 64, migrations_dir=migrations,
+                    predecessor=predecessor)
 
     def test_manifest_creation_binds_the_exact_migration_bytes(self):
         with tempfile.TemporaryDirectory() as directory:

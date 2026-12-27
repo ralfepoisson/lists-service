@@ -225,11 +225,30 @@ class RealSameSchemaSectionReleaseTest(unittest.TestCase):
         def query(db, sql):
             return subprocess.check_output([str(bin_dir / 'psql'), *common, '-XqAt', '-v', 'ON_ERROR_STOP=1',
                 '-d', db, '-c', sql], text=True).strip()
+        migrations = {name: __import__('hashlib').sha256((ROOT / 'migrations' / name).read_bytes()).hexdigest()
+                      for name in release_contract.RELATIONSHIP_MIGRATIONS}
+
+        def sections_migrate(target, user):
+            # Sections has the released nine-entry ledger. The candidate CLI
+            # is separately exercised against the ten-entry Packing ledger.
+            target_args = ['-h', parsed.hostname, '-p', str(parsed.port), '-U', user, '-d', target]
+            subprocess.run([str(bin_dir / 'psql'), *target_args, '-Xq', '-v', 'ON_ERROR_STOP=1', '-c',
+                'CREATE TABLE IF NOT EXISTS lists_schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now(), sha256 char(64))'], check=True)
+            for name, digest in migrations.items():
+                recorded = subprocess.check_output([str(bin_dir / 'psql'), *target_args, '-XqAt', '-v',
+                    'ON_ERROR_STOP=1', '-c', f"SELECT sha256 FROM lists_schema_migrations WHERE name='{name}'"], text=True).strip()
+                if recorded:
+                    self.assertEqual(recorded, digest)
+                    continue
+                sql = (ROOT / 'migrations' / name).read_text()
+                subprocess.run([str(bin_dir / 'psql'), *target_args, '-Xq', '-v', 'ON_ERROR_STOP=1',
+                    '--single-transaction', '-f', '-'], text=True, check=True,
+                    input=sql + f"\nINSERT INTO lists_schema_migrations(name,sha256) VALUES ('{name}','{digest}');\n")
+
         query('postgres', f'CREATE ROLE {reader} LOGIN; CREATE ROLE {restorer} LOGIN CREATEDB;')
         try:
             subprocess.run([str(bin_dir / 'createdb'), *common, database], check=True)
-            subprocess.run(['node', str(ROOT / 'dist/migrate.cjs')], check=True,
-                env={**os.environ, 'DATABASE_URL': f'postgresql://{parsed.username}@127.0.0.1:{parsed.port}/{database}'})
+            sections_migrate(database, parsed.username)
             query(database, """
                 INSERT INTO loops(id,account_id,title,outcome,status,created_by_sub,updated_by_sub,created_at,updated_at)
                 VALUES ('00000000-0000-4000-8000-000000000001','fixture','Original Loop','Preserve','open','fixture','fixture',now(),now());
@@ -241,15 +260,12 @@ class RealSameSchemaSectionReleaseTest(unittest.TestCase):
                 VALUES ('fixture','00000000-0000-4000-8000-000000000002','loop','lists','00000000-0000-4000-8000-000000000001');
             """)
             query(database, f'GRANT SELECT ON ALL TABLES IN SCHEMA public TO {reader}; GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO {reader};')
-            migrations = {name: __import__('hashlib').sha256((ROOT / 'migrations' / name).read_bytes()).hexdigest()
-                          for name in release_contract.RELATIONSHIP_MIGRATIONS}
             replay_calls = []
             def replay(scratch):
                 self.assertRegex(scratch, r'^lists_restore_[a-f0-9]{16}$')
                 scratch_ids.add(scratch)
                 replay_calls.append(scratch)
-                subprocess.run(['node', str(ROOT / 'dist/migrate.cjs')], check=True,
-                    env={**os.environ, 'DATABASE_URL': f'postgresql://{restorer}@127.0.0.1:{parsed.port}/{scratch}'})
+                sections_migrate(scratch, restorer)
             with tempfile.TemporaryDirectory() as path:
                 evidence = section_release.perform_same_schema_rehearsal(migrations=migrations, apply_migrations=replay,
                     host=parsed.hostname, port=parsed.port, database=database,

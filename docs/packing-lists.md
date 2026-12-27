@@ -91,3 +91,19 @@ the source for that account. The command verifies bytes before importing and
 returns the resulting template ID, revision and import disposition. Retain the
 private capture and receipt for provenance. A retry preserves the current
 template, including edits and retirement.
+
+### Release admission
+
+Packing Lists 0.16.0 adds migration 010 to the released Lists 0.14.0
+Sections ledger. Migrations 001–009 retain their exact bytes. The offline
+`emit-packing-manifest` command binds the packing candidate digest and all ten
+migration hashes to the exact Sections predecessor digest and revision.
+The protected relationship and Sections activators retain their own schemas.
+
+Before admitting a packing release, rehearse a protected backup and restore
+against the exact running predecessor, verify that the 010 migration replays
+cleanly, and preserve the original Sections and relationship rows. Confirm
+that the retained application can read its prior routes with 010 applied and
+that restoring the ingress target retains packing rows for recovery. Verify
+the approved candidate on development data and confirm the account target
+before importing the private Notion capture through the protected importer.

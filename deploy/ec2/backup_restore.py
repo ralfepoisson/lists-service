@@ -10,7 +10,7 @@ import secrets
 import stat
 import subprocess
 
-from release_contract import load_protected_env
+from release_contract import PACKING_MIGRATIONS, RELATIONSHIP_MIGRATIONS, load_protected_env
 
 
 class BackupRestoreError(Exception):
@@ -290,6 +290,48 @@ def perform_relationship_rehearsal(*, predecessor, successor, apply_migrations, 
         "relationshipFactsPreserved": True,
         "migrationReplayVerified": True,
     }
+
+
+
+def perform_packing_rehearsal(*, predecessor, successor, apply_migrations, **backup):
+    """Prove migration 010 and its replay on a disposable restore of Sections."""
+    if (set(predecessor) != set(RELATIONSHIP_MIGRATIONS)
+        or set(successor) != set(PACKING_MIGRATIONS)
+        or any(successor[name] != checksum for name, checksum in predecessor.items())):
+        raise BackupRestoreError("packing rehearsal requires the unchanged Sections ledger")
+    if backup["host"] != "127.0.0.1" or not 1 <= int(backup["port"]) <= 65535:
+        raise BackupRestoreError("packing rehearsal must use PostgreSQL loopback")
+
+    def connection(database, user, password):
+        return dict(host=backup["host"], port=backup["port"], database=database,
+                    user=user, password=password)
+
+    def inspect(target):
+        return _relationship_state(backup["bin_dir"], **target)
+
+    source = connection(backup["database"], backup["backup_user"], backup["backup_password"])
+    before = inspect(source)
+    if before["ledger"] != predecessor or before["guards"] is not True:
+        raise BackupRestoreError("packing rehearsal requires the exact running Sections schema")
+    expected = {**before, "ledger": successor}
+
+    def rehearse(scratch):
+        target = connection(scratch, backup["restore_user"], backup["restore_password"])
+        if inspect(target) != before:
+            raise BackupRestoreError("restored Sections schema or relationship facts differ")
+        for _ in range(2):
+            apply_migrations(scratch)
+            if inspect(target) != expected:
+                raise BackupRestoreError("packing migration changed retained facts or ledger")
+            if _public_table_count(pathlib.Path(backup["bin_dir"]), **target) != 12:
+                raise BackupRestoreError("packing schema must contain exactly twelve tables")
+
+    evidence = perform_backup_restore(rehearsal=rehearse, **backup)
+    if (evidence["schema_table_count"] != 10 or not evidence["scratch_cleanup_verified"]
+        or inspect(source) != before):
+        raise BackupRestoreError("packing rehearsal did not preserve the source or verify exact cleanup")
+    return {**evidence, "migrationReplayVerified": True, "relationshipFactsPreserved": True,
+            "restoredPackingSchemaTableCount": 12}
 
 
 def main():

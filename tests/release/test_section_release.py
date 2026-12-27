@@ -211,6 +211,7 @@ from urllib.parse import urlsplit
 @unittest.skipUnless(os.environ.get('LISTS_TEST_DATABASE_URL'), 'disposable PostgreSQL required')
 class RealSameSchemaSectionReleaseTest(unittest.TestCase):
     def test_backup_restore_replay_retains_current_relationship_schema_and_all_facts(self):
+        import backup_restore
         import section_release
         parsed = urlsplit(os.environ['LISTS_TEST_DATABASE_URL'])
         self.assertEqual((parsed.scheme, parsed.hostname, parsed.username, parsed.path),
@@ -280,6 +281,29 @@ class RealSameSchemaSectionReleaseTest(unittest.TestCase):
                 events = [json.loads(line) for line in ledger.read_text().splitlines()]
                 self.assertEqual([event['status'] for event in events], ['planned', 'created', 'absence-verified'])
                 self.assertEqual({event['scratchDatabase'] for event in events}, scratch_ids)
+            packing_scratch = []
+            def upgrade_packing(scratch):
+                self.assertRegex(scratch, r'^lists_restore_[a-f0-9]{16}$')
+                packing_scratch.append(scratch)
+                subprocess.run(['node', str(ROOT / 'dist/migrate.cjs')], check=True,
+                    env={**os.environ, 'DATABASE_URL': f'postgresql://{restorer}@127.0.0.1:{parsed.port}/{scratch}'})
+            packing_migrations = migrations | {
+                '010_packing_lists.sql': __import__('hashlib').sha256(
+                    (ROOT / 'migrations/010_packing_lists.sql').read_bytes()).hexdigest(),
+            }
+            with tempfile.TemporaryDirectory() as path:
+                evidence = backup_restore.perform_packing_rehearsal(predecessor=migrations,
+                    successor=packing_migrations, apply_migrations=upgrade_packing,
+                    host=parsed.hostname, port=parsed.port, database=database,
+                    backup_user=reader, backup_password='', restore_user=restorer,
+                    restore_password='', backup_path=pathlib.Path(path) / 'packing.dump', bin_dir=bin_dir)
+                self.assertTrue(evidence['scratch_cleanup_verified'])
+                self.assertTrue(evidence['relationshipFactsPreserved'])
+                self.assertTrue(evidence['migrationReplayVerified'])
+                self.assertEqual(evidence['restoredPackingSchemaTableCount'], 12)
+            self.assertEqual(len(packing_scratch), 2)
+            self.assertEqual(packing_scratch[0], packing_scratch[1])
+            self.assertEqual(query('postgres', f"SELECT count(*) FROM pg_database WHERE datname='{packing_scratch[0]}'"), '0')
             self.assertEqual(len(replay_calls), 2)
             self.assertEqual(len(scratch_ids), 1)
             for scratch in scratch_ids:

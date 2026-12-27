@@ -35,6 +35,7 @@ class ReleaseContractTest(unittest.TestCase):
         version = json.loads((ROOT / "package.json").read_text())["version"]
         self.assertEqual(ec2_contract.PACKING_VERSION, version)
         self.assertIn("ARG COMPONENT_VERSION=" + version, (ROOT / "Dockerfile").read_text())
+        self.assertIn("  version: " + version + "\n", (ROOT / "openapi.yaml").read_text())
         self.assertIn('--build-arg "COMPONENT_VERSION=$component_version"', (ROOT / "scripts/publish-ec2-candidate.sh").read_text())
 
     def test_packing_manifest_adds_only_packing_to_the_sections_release(self):

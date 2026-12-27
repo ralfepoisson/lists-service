@@ -688,3 +688,5 @@ ledger remains intact. After schema 009, the exact successor with relationship
 writes paused is the supported rollback. Keep ingress on hold if the schema,
 ownership or rollback selection is ambiguous. Production qualification uses
 passive checks and does not create records.
+
+The [Packing Lists EC2 release runbook](docs/ec2-packing-release-runbook.md) covers protected migration and rollback.

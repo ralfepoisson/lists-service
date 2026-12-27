@@ -31,14 +31,16 @@ INSTALLED_ROOT = pathlib.Path("/usr/local/libexec/life2-lists")
 DOCKER = "/usr/bin/docker"
 AWS = "/usr/bin/aws"
 PORTS = (43240, 43241)
+PACKING_PORT = 43242
 
 
 class CandidateFailure(Exception):
     pass
 
 
-def render_compose(*, image, runtime_env, migration_env, port, ingress_network=None, relationship_writes=None):
-    valid_port = port in PORTS or (port is None and relationship_writes is False)
+def render_compose(*, image, runtime_env, migration_env, port, ingress_network=None, relationship_writes=None, packing=False):
+    allowed_ports = (PACKING_PORT,) if packing else PORTS
+    valid_port = port in allowed_ports or (not packing and port is None and relationship_writes is False)
     if not isinstance(image, str) or not re.fullmatch(
         re.escape(IMAGE_PREFIX) + r"[0-9a-f]{64}", image
     ) or not valid_port:

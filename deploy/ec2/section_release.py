@@ -6,6 +6,7 @@ are replayed only against the disposable backup restore, never the live DB.
 """
 
 import argparse
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -196,6 +197,16 @@ def inspect_predecessor(manifest):
         or api.get('environment') != {'LISTS_RELATIONSHIP_ARCHIVE_WRITES': 'true'}):
         raise ValueError('retained API image, listener or relationship write mode differs')
     verify_running(retained, port)
+    name = verify_ingress_network(compose, retained)
+    host._trusted_file(SITE, 0o644)
+    original = SITE.read_bytes()
+    # The existing strict renderer verifies the sole Lists hostname and both targets.
+    other, = set(host.PORTS) - {port}
+    changed = host.render_ingress_upgrade(original, other)
+    return retained, name, port, other, original, changed
+
+
+def verify_ingress_network(compose, retained):
     ingress = compose['networks']['ingress']
     name = ingress.get('name') if ingress.get('external') is True else 'life2-lists-' + retained['revision'][:12] + '_ingress'
     if not isinstance(name, str) or not re.fullmatch(r'life2-lists-[0-9a-f]{12}_ingress', name):
@@ -206,12 +217,7 @@ def inspect_predecessor(manifest):
         or labels.get('com.docker.compose.project') != name[:-len('_ingress')]
         or labels.get('com.docker.compose.network') != 'ingress'):
         raise ValueError('retained ingress ownership differs')
-    host._trusted_file(SITE, 0o644)
-    original = SITE.read_bytes()
-    # The existing strict renderer verifies the sole Lists hostname and both targets.
-    other, = set(host.PORTS) - {port}
-    changed = host.render_ingress_upgrade(original, other)
-    return retained, name, port, other, original, changed
+    return name
 
 
 def write_json(path, value):
@@ -302,6 +308,11 @@ def verified_receipt(release, manifest, *, require_current=True):
     backup = receipt.get('backupFile', '')
     if not re.fullmatch(manifest['revision'] + r'-sections-[0-9]{8}T[0-9]{12}Z\.dump', backup):
         raise ValueError('section backup identity differs')
+    verify_backup_receipt(receipt, backup)
+    return receipt
+
+
+def verify_backup_receipt(receipt, backup):
     path = host.APP_ROOT / 'backups' / backup
     host._trusted_file(path, 0o600)
     with path.open('rb') as file:
@@ -321,7 +332,6 @@ def verified_receipt(release, manifest, *, require_current=True):
         or len({event['scratchDatabase'] for event in events}) != 1
         or not re.fullmatch(r'lists_restore_[0-9a-f]{16}', events[0]['scratchDatabase'])):
         raise ValueError('section scratch cleanup ledger does not prove exact-ID absence')
-    return receipt
 
 
 def activate(revision, *, preflight=False):
@@ -442,6 +452,20 @@ def rollback(revision, *, preflight=False):
         raise
 
 
+@contextmanager
+def release_lock():
+    host._require_installed_tools()
+    shared = host.APP_ROOT / 'shared'
+    host._protected_directory(shared, 0o700)
+    lock = shared / 'relationship-rehearsal.lock'
+    with open(lock, 'a+b', opener=host._private_file_opener) as handle:
+        host._trusted_file(lock, 0o600)
+        if (os.fstat(handle.fileno()).st_dev, os.fstat(handle.fileno()).st_ino) != (lock.stat().st_dev, lock.stat().st_ino):
+            raise ValueError('Lists release lock changed')
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
 def main(arguments=None):
     parser = argparse.ArgumentParser()
     operations = parser.add_mutually_exclusive_group(required=True)
@@ -453,15 +477,7 @@ def main(arguments=None):
     try:
         if args.preflight and not (args.activate or args.rollback):
             raise ValueError('preflight is only for prepared activation')
-        host._require_installed_tools()
-        shared = host.APP_ROOT / 'shared'
-        host._protected_directory(shared, 0o700)
-        lock = shared / 'relationship-rehearsal.lock'
-        with open(lock, 'a+b', opener=host._private_file_opener) as handle:
-            host._trusted_file(lock, 0o600)
-            if (os.fstat(handle.fileno()).st_dev, os.fstat(handle.fileno()).st_ino) != (lock.stat().st_dev, lock.stat().st_ino):
-                raise ValueError('Lists release lock changed')
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with release_lock():
             if args.prepare:
                 prepare(args.prepare)
             elif args.rollback:

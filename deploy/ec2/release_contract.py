@@ -207,8 +207,8 @@ def build_section_manifest(*, revision, image, migrations_dir, predecessor):
     return manifest
 
 
-def build_packing_manifest(*, revision, image, migrations_dir, predecessor):
-    """Bind the candidate to an exact released Sections image and its unchanged ledger."""
+def verify_packing_migrations(predecessor, migrations_dir):
+    """Verify all candidate migration bytes against the exact Sections baseline."""
     validate_manifest(predecessor)
     if predecessor["schemaVersion"] != 4 or predecessor["version"] != SECTION_VERSION:
         raise ValueError("packing release requires the accepted 0.14.0 manifest")
@@ -216,6 +216,11 @@ def build_packing_manifest(*, revision, image, migrations_dir, predecessor):
     migrations = {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in PACKING_MIGRATIONS}
     if predecessor["migrations"] != {name: migrations[name] for name in RELATIONSHIP_MIGRATIONS}:
         raise ValueError("packing release changes retained migration contents")
+    return migrations
+
+
+def build_packing_manifest(*, revision, image, migrations_dir, predecessor):
+    migrations = verify_packing_migrations(predecessor, migrations_dir)
     manifest = {
         "schemaVersion": 5, "component": "lists-service", "version": PACKING_VERSION,
         "revision": revision, "image": image, "migrations": migrations,
@@ -351,6 +356,9 @@ def main():
     section_command.add_argument("migrations_dir", type=pathlib.Path)
     section_command.add_argument("predecessor", type=pathlib.Path)
     section_command.add_argument("output", type=pathlib.Path)
+    verify_packing = subcommands.add_parser("verify-packing-predecessor")
+    verify_packing.add_argument("predecessor", type=pathlib.Path)
+    verify_packing.add_argument("migrations_dir", type=pathlib.Path)
     packing_command = subcommands.add_parser("emit-packing-manifest")
     packing_command.add_argument("revision")
     packing_command.add_argument("image")
@@ -368,6 +376,9 @@ def main():
         elif args.command == "verify-section-predecessor":
             verify_section_migrations(parse_manifest(args.predecessor.read_bytes()), args.migrations_dir)
             print("section_predecessor=valid")
+        elif args.command == "verify-packing-predecessor":
+            verify_packing_migrations(parse_manifest(args.predecessor.read_bytes()), args.migrations_dir)
+            print("packing_predecessor=valid")
         elif args.command == "validate-env":
             load_protected_env(args.path, args.kind)
             print("candidate_env=valid")

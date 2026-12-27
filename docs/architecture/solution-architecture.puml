@@ -124,6 +124,10 @@ DatabaseProvisioner --> CandidateSecrets : separate mode-0600 files
 CandidateSecrets --> CandidateApi : AWS secret ARNs + runtime DB role
 CandidateSecrets --> RestoreGate : distinct backup/restore roles
 RestoreGate --> LoopDatabase : verified pre-migration archive
+note right of RestoreGate
+  Packing admission verifies restore and migration 010 replay.
+  Rollback restores the Sections route and retains the packing tables.
+end note
 CandidateApi --> LoopDatabase : private PostgreSQL network
 CandidateApi --> TodoistApi : outbound provider read
 CandidateApi ..> RestAlias : leaves active alias unchanged

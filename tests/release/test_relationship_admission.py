@@ -24,7 +24,8 @@ class RelationshipAdmissionTest(unittest.TestCase):
     def test_exact_predecessor_and_successor_bind_revision_images_and_all_migrations(self):
         self.assertEqual(self.new['version'], '0.13.0')
         self.assertEqual(self.new['schemaVersion'], 3)
-        self.assertEqual(set(self.new['migrations']), {p.name for p in (ROOT / 'migrations').glob('*.sql')})
+        self.assertEqual(set(self.new['migrations']), {p.name for p in (ROOT / 'migrations').glob('00[1-9]_*.sql')})
+        self.assertNotIn('010_packing_lists.sql', self.new['migrations'])
         self.assertEqual(self.new, release_contract.parse_manifest(json.dumps(self.new)))
         self.assertEqual(host_candidate.verify_relationship_predecessor(
             self.new, self.old, {'version': self.old['version'], 'revision': self.old['revision']}), 8)

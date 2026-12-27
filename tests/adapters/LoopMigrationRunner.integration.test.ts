@@ -27,7 +27,7 @@ const ownedPool = (): Pool =>
 
 const enabled = process.env['CALENDAR_LOOP_TEST_PG'] === 'local-disposable-schema';
 describe.skipIf(!enabled)('Calendar migration production entrypoint', () => {
-  it('registers 007 through 009 through the actual bundled CLI, preserving legacy data and checksums on repeat', async () => {
+  it('registers 007 through 010 through the actual bundled CLI, preserving legacy data and checksums on repeat', async () => {
     const schema = `calendar_loop_cli_${randomUUID().replaceAll('-', '')}`;
     const admin = ownedPool();
     const folder = await mkdtemp(join(tmpdir(), 'calendar-loop-cli-'));
@@ -37,9 +37,9 @@ describe.skipIf(!enabled)('Calendar migration production entrypoint', () => {
       created = true;
       const names = (await readdir('migrations')).filter((name) => name.endsWith('.sql')).sort();
       const legacy = names.filter((name) => /^00[1-6]_/.test(name));
-      const added = names.filter((name) => /^00[7-9]_/.test(name));
+      const added = names.filter((name) => /^(00[7-9]|010)_/.test(name));
       expect(legacy).toHaveLength(6);
-      expect(added).toHaveLength(3);
+      expect(added).toHaveLength(4);
       const client = await admin.connect();
       const id = randomUUID();
       let beforeLoop;

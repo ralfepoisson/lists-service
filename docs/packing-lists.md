@@ -3,7 +3,7 @@
 Packing Lists is a new Lists-owned workflow alongside the existing Shopping,
 Task Lists and Loops areas. The current domain checkpoint can build an
 independent named trip from a template version, set a specific item state, and
-calculate category and overall counts. Migration 008 adds the Lists-owned
+calculate category and overall counts. Migration 010 adds the Lists-owned
 schema. The PostgreSQL adapter creates and reads trips within an account and
 supports owner-scoped template creation, listing, opening, duplication, editing
 and retirement. Template edits use revision checks. Import replay keeps the

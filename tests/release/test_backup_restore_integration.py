@@ -39,8 +39,8 @@ class RealPostgresBackupRestoreTest(unittest.TestCase):
             )
             self.assertEqual(result["source_counts"], result["restored_counts"])
             self.assertEqual(len(result["source_counts"]), 2)
-            # The previous eight tables remain, plus two relationship lifecycle ledgers.
-            self.assertEqual(result["schema_table_count"], 10)
+            # Ten existing Lists tables plus two account-scoped packing tables.
+            self.assertEqual(result["schema_table_count"], 12)
             self.assertTrue(backup.read_bytes().startswith(b"PGDMP"))
             self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
 
@@ -108,8 +108,19 @@ class RealPostgresBackupRestoreTest(unittest.TestCase):
             def migrate(scratch):
                 self.assertRegex(scratch, r"^lists_restore_[a-f0-9]{16}$")
                 scratch_databases.add(scratch)
-                subprocess.run(["node", str(ROOT / "dist/migrate.cjs")], check=True,
-                               env={**os.environ, "DATABASE_URL": f"postgresql://{restorer}@127.0.0.1:{parsed.port}/{scratch}"})
+                # Exercise the historical relationship admission with its exact migration set.
+                # The candidate CLI now also applies Packing Lists, so it is exercised
+                # independently by the bundled-CLI migration integration test.
+                for name in release_contract.RELATIONSHIP_MIGRATIONS[len(pred_names):]:
+                    if query(scratch, f"SELECT sha256 FROM lists_schema_migrations WHERE name='{name}'"):
+                        continue
+                    migration_sql = (ROOT / "migrations" / name).read_text()
+                    subprocess.run(
+                        [str(bin_dir / "psql"), "-h", parsed.hostname, "-p", str(parsed.port),
+                         "-U", restorer, "-d", scratch, "-Xq", "-v", "ON_ERROR_STOP=1",
+                         "--single-transaction", "-f", "-"], check=True, text=True,
+                        input=migration_sql + f"\nINSERT INTO lists_schema_migrations(name,sha256) VALUES ('{name}','{migrations[name]}');\n",
+                    )
 
             with tempfile.TemporaryDirectory() as path:
                 evidence = backup_restore.perform_relationship_rehearsal(

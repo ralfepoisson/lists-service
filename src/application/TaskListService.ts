@@ -1,6 +1,6 @@
 import {
   DestructiveActionNotConfirmedError,
-  ProviderRetentionRequiredError,
+  TodoistTaskDeletionNotConfirmedError,
   ValidationError
 } from '../domain/errors.js';
 import { ItemContentPolicy } from '../domain/ItemContentPolicy.js';
@@ -92,15 +92,9 @@ export class TaskListService {
       .slice(0, limit);
   }
 
-  async deleteTaskList(
-    listId: string,
-    isConfirmed: boolean
-  ): Promise<{ readonly completedCount: number }> {
-    this.validateId(listId, 'task list');
+  async deleteTaskList(listId: string, isConfirmed: boolean): Promise<void> {
     if (!isConfirmed) throw new DestructiveActionNotConfirmedError();
-    throw new ProviderRetentionRequiredError(
-      'Retiring this Todoist project would change its active tasks. The project and tasks were retained.'
-    );
+    await this.repository.archiveTaskList(this.validateId(listId, 'task list'));
   }
 
   async listSections(listId: string): Promise<TaskListSection[]> {
@@ -170,10 +164,19 @@ export class TaskListService {
     );
   }
 
-  async deleteTask(listId: string, taskId: string): Promise<void> {
-    this.validateId(listId, 'task list');
-    this.validateId(taskId, 'task');
-    throw new ProviderRetentionRequiredError();
+  async deleteTask(
+    listId: string,
+    taskId: string,
+    confirmed = false,
+    acknowledgeCascade = false
+  ): Promise<void> {
+    if (confirmed !== true || acknowledgeCascade !== true) {
+      throw new TodoistTaskDeletionNotConfirmedError();
+    }
+    await this.repository.deleteTask(
+      this.validateId(listId, 'task list'),
+      this.validateId(taskId, 'task')
+    );
   }
 
   async completeTask(listId: string, taskId: string): Promise<void> {

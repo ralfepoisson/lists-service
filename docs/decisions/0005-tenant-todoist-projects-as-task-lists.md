@@ -39,8 +39,11 @@ server-side configuration.
 - Legacy Shopping, its PDF/automation routes, and Alexa retain the original
   owner token and configured project. Their identity boundary is not reused to
   select a tenant Task Lists connection.
-- Deleting a Task List completes active project tasks and archives the project
-  only after all completions succeed. Inbox is never archived.
+- Task list archive returns HTTP 409 while Todoist lacks an atomic zero-open
+  precondition. Lists can report open tasks and active subprojects and sends
+  no native archive request, even when the project appears empty.
+- Individual task deletion requires an exact project/task match and explicit
+  acknowledgement that Todoist also deletes all subtasks.
 
 ## Consequences
 

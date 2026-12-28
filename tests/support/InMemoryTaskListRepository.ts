@@ -3,6 +3,10 @@ import type {
   TaskPosition,
   TaskStatus
 } from '../../src/application/ports/TaskListRepository.js';
+import {
+  TodoistProjectArchiveConcurrencyError,
+  TodoistProjectOpenTasksError
+} from '../../src/domain/errors.js';
 import { TaskList } from '../../src/domain/TaskList.js';
 import { TaskListTask } from '../../src/domain/TaskListTask.js';
 
@@ -31,7 +35,9 @@ export class InMemoryTaskListRepository implements TaskListRepository {
   }
 
   async archiveTaskList(listId: string): Promise<void> {
-    this.archivedIds.push(listId);
+    const open = await this.listTasks(listId, 'active');
+    if (open.length > 0) throw new TodoistProjectOpenTasksError(open.length);
+    throw new TodoistProjectArchiveConcurrencyError();
   }
 
   async listSections(listId: string): Promise<Array<{ id: string; listId: string; name: string }>> {

@@ -167,7 +167,7 @@ The implementation was checked against the
 - task-list discovery: cursor-paginated `GET /projects`; each returned Todoist
   project is a Life2 `TaskList`, ordered by provider `child_order`;
 - task-list creation: `POST /projects`;
-- task-list archival: `POST /projects/{project_id}/archive` after complete open-task checks; the provider has no atomic precondition.
+- task-list archival: the provider exposes `POST /projects/{project_id}/archive`; Lists never calls it while the provider lacks an atomic zero-open precondition.
 - active project tasks: `GET /tasks?project_id=...`, cursor-paginated as
   `results` plus `next_cursor`;
 - task creation: `POST /tasks` with `content` and `project_id`;

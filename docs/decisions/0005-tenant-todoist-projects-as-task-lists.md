@@ -39,10 +39,9 @@ server-side configuration.
 - Legacy Shopping, its PDF/automation routes, and Alexa retain the original
   owner token and configured project. Their identity boundary is not reused to
   select a tenant Task Lists connection.
-- Task list archive uses Todoist after complete open-task checks and rejects
-  any active subproject. It preserves completed history. Inbox is never
-  archived. Todoist does not offer a conditional archive, so a separate
-  client can change tasks after the final check.
+- Task list archive returns HTTP 409 while Todoist lacks an atomic zero-open
+  precondition. Lists can report open tasks and active subprojects and sends
+  no native archive request, even when the project appears empty.
 - Individual task deletion requires an exact project/task match and explicit
   acknowledgement that Todoist also deletes all subtasks.
 

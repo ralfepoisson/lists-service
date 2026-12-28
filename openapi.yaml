@@ -249,12 +249,12 @@ paths:
       - $ref: '#/components/parameters/ListId'
     delete:
       operationId: deleteTaskList
-      summary: Archive an exact Todoist project
+      summary: Check an exact Todoist project for archive eligibility
       description: >
-        Requires JSON confirmation or the legacy confirmation header. Checks all
-        active tasks, including open subtasks and recurring tasks. Refuses Inbox,
-        subprojects, incomplete reads, and detected changes. Another Todoist client
-        can still change tasks between the final check and archive.
+        Requires JSON confirmation or the legacy confirmation header. Checks
+        open tasks, subtasks, recurring tasks and active subprojects. Returns
+        HTTP 409 even when the project appears empty because Todoist supplies
+        no atomic zero-open precondition. Lists sends no native archive request.
       tags: [Task Lists]
       parameters:
         - name: X-Confirm-Destructive-Action
@@ -271,16 +271,11 @@ paths:
               properties:
                 confirmed: { type: boolean, const: true }
       responses:
-        '200':
-          description: Project archived with completed history preserved.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ArchiveFlagResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/AuthenticationRequired' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Project has open tasks or active subprojects.
+          description: Project has open tasks or active subprojects, or Todoist cannot enforce an atomic zero-open precondition (TODOIST_PROJECT_ARCHIVE_CONCURRENCY_UNVERIFIABLE).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -2099,19 +2094,6 @@ components:
             deleted:
               type: boolean
               const: true
-        meta:
-          $ref: '#/components/schemas/Meta'
-    ArchiveFlagResponse:
-      type: object
-      additionalProperties: false
-      required: [data, meta]
-      properties:
-        data:
-          type: object
-          additionalProperties: false
-          required: [archived]
-          properties:
-            archived: { type: boolean, const: true }
         meta:
           $ref: '#/components/schemas/Meta'
     CompleteItemResponse:

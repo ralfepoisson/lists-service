@@ -562,6 +562,7 @@ paths:
     parameters: [{ $ref: '#/components/parameters/LoopId' }]
     get:
       operationId: listLoopTags
+      summary: List tags on a loop
       tags: [Tags]
       parameters: [{ $ref: '#/components/parameters/TagAssignmentView' }]
       responses:
@@ -577,6 +578,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
     post:
       operationId: assignLoopTag
+      summary: Assign a tag to a loop
       tags: [Tags]
       requestBody:
         {
@@ -598,6 +600,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
     delete:
       operationId: removeLoopTag
+      summary: Archive a loop tag assignment
       tags: [Tags]
       parameters:
         [
@@ -621,6 +624,7 @@ paths:
     get:
       {
         operationId: listTaskTags,
+        summary: List tags on a Todoist task,
         tags: [Tags],
         parameters: [{ $ref: '#/components/parameters/TagAssignmentView' }],
         responses:
@@ -639,6 +643,7 @@ paths:
     post:
       {
         operationId: assignTaskTag,
+        summary: Assign a tag to a Todoist task,
         tags: [Tags],
         requestBody:
           {
@@ -665,6 +670,7 @@ paths:
     delete:
       {
         operationId: removeTaskTag,
+        summary: Archive a Todoist task tag assignment,
         tags: [Tags],
         parameters:
           [
@@ -689,6 +695,7 @@ paths:
     get:
       {
         operationId: listItemTags,
+        summary: List tags on a shopping item,
         tags: [Tags],
         parameters: [{ $ref: '#/components/parameters/TagAssignmentView' }],
         responses:
@@ -707,6 +714,7 @@ paths:
     post:
       {
         operationId: assignItemTag,
+        summary: Assign a tag to a shopping item,
         tags: [Tags],
         requestBody:
           {
@@ -733,6 +741,7 @@ paths:
     delete:
       {
         operationId: removeItemTag,
+        summary: Archive a shopping item tag assignment,
         tags: [Tags],
         parameters:
           [
@@ -756,6 +765,7 @@ paths:
     get:
       {
         operationId: exploreTaggedLoops,
+        summary: Find loops assigned a tag,
         tags: [Tags],
         parameters:
           [
@@ -785,6 +795,7 @@ paths:
     get:
       {
         operationId: exploreTaggedTasks,
+        summary: Find tasks assigned a tag,
         tags: [Tags],
         parameters:
           [
@@ -809,6 +820,7 @@ paths:
     get:
       {
         operationId: exploreTaggedItems,
+        summary: Find shopping items assigned a tag,
         tags: [Tags],
         parameters:
           [
@@ -868,6 +880,7 @@ paths:
     parameters: [{ $ref: '#/components/parameters/LoopId' }]
     get:
       operationId: readLoopReferenceArchive
+      summary: Read archived references for a loop
       tags: [Loops]
       responses:
         '200':
@@ -1706,6 +1719,12 @@ components:
                   recordId: { type: string }
                   label: { type: string }
                   archivedAt: { type: string, format: date-time }
+        meta: { $ref: '#/components/schemas/Meta' }
+    TagResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/Tag' }
         meta: { $ref: '#/components/schemas/Meta' }
     TagListResponse:
       type: object

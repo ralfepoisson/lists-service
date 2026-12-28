@@ -7,6 +7,7 @@ import type {
 } from '../../src/application/ports/TaskListRepository.js';
 import {
   DestructiveActionNotConfirmedError,
+  TodoistProjectArchiveConcurrencyError,
   TodoistProjectOpenTasksError,
   ValidationError
 } from '../../src/domain/errors.js';
@@ -41,7 +42,7 @@ class InMemoryTaskListRepository implements TaskListRepository {
   async archiveTaskList(listId: string): Promise<void> {
     const open = await this.listTasks(listId, 'active');
     if (open.length > 0) throw new TodoistProjectOpenTasksError(open.length);
-    this.archivedIds.push(listId);
+    throw new TodoistProjectArchiveConcurrencyError();
   }
 
   async listSections(listId: string): Promise<Array<{ id: string; listId: string; name: string }>> {
@@ -151,8 +152,11 @@ describe('TaskListService', () => {
       httpStatus: 409
     });
     const empty = new InMemoryTaskListRepository(undefined, []);
-    await new TaskListService(empty).deleteTaskList('list-1', true);
-    expect(empty.archivedIds).toEqual(['list-1']);
+    await expect(new TaskListService(empty).deleteTaskList('list-1', true)).rejects.toMatchObject({
+      code: 'TODOIST_PROJECT_ARCHIVE_CONCURRENCY_UNVERIFIABLE',
+      httpStatus: 409
+    });
+    expect(empty.archivedIds).toEqual([]);
     expect(empty.completedIds).toEqual([]);
     expect(empty.deletedIds).toEqual([]);
   });

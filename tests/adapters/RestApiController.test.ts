@@ -1240,7 +1240,7 @@ describe('RestApiController', () => {
     expect(fixture.taskListRepository.completedIds).toEqual([]);
   });
 
-  it('passes explicit JSON archive confirmation to the tenant service', async () => {
+  it('returns a conflict for a confirmed archive request on an empty project', async () => {
     const fixture = new RestControllerFixture();
     fixture.taskListRepository.tasks.length = 0;
     const response = await fixture.controller.handle(
@@ -1251,9 +1251,11 @@ describe('RestApiController', () => {
         body: JSON.stringify({ confirmed: true })
       })
     );
-    expect(response.statusCode).toBe(200);
-    expect(JSON.parse(response.body).data).toEqual({ archived: true });
-    expect(fixture.taskListRepository.archivedIds).toEqual(['list-1']);
+    expect(response.statusCode).toBe(409);
+    expect(JSON.parse(response.body).error.code).toBe(
+      'TODOIST_PROJECT_ARCHIVE_CONCURRENCY_UNVERIFIABLE'
+    );
+    expect(fixture.taskListRepository.archivedIds).toEqual([]);
     expect(fixture.taskListRepository.completedIds).toEqual([]);
     expect(fixture.taskListRepository.deletedIds).toEqual([]);
   });

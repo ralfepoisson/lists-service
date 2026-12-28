@@ -17,6 +17,9 @@ export type ApplicationErrorCode =
   | 'TASK_NOT_FOUND'
   | 'TASK_SECTION_NOT_FOUND'
   | 'TODOIST_NOT_CONNECTED'
+  | 'TODOIST_PROJECT_HAS_OPEN_TASKS'
+  | 'TODOIST_PROJECT_HAS_SUBPROJECTS'
+  | 'TODOIST_PROJECT_ARCHIVE_CONCURRENCY_UNVERIFIABLE'
   | 'AUTHORIZATION_FORBIDDEN'
   | 'PROVIDER_RETENTION_REQUIRED'
   | 'RELATIONSHIP_WRITES_PAUSED'
@@ -110,11 +113,16 @@ export class AmbiguousItemError extends ApplicationError {
 }
 
 export class DestructiveActionNotConfirmedError extends ApplicationError {
+  constructor(message = 'The destructive action requires explicit confirmation.') {
+    super('DESTRUCTIVE_ACTION_NOT_CONFIRMED', message, 400);
+  }
+}
+
+export class TodoistTaskDeletionNotConfirmedError extends DestructiveActionNotConfirmedError {
   constructor() {
     super(
-      'DESTRUCTIVE_ACTION_NOT_CONFIRMED',
-      'The destructive action requires explicit confirmation.',
-      400
+      'Todoist deletes the task and all its subtasks. This may be irreversible; ' +
+        'subtasks may change before deletion. Confirm both deletion and the cascade.'
     );
   }
 }
@@ -122,6 +130,36 @@ export class DestructiveActionNotConfirmedError extends ApplicationError {
 export class ConfigurationError extends ApplicationError {
   constructor(message: string) {
     super('CONFIGURATION_ERROR', message, 500);
+  }
+}
+
+export class TodoistProjectOpenTasksError extends ApplicationError {
+  constructor(openCount: number) {
+    super(
+      'TODOIST_PROJECT_HAS_OPEN_TASKS',
+      `Todoist reports ${openCount} open tasks. Resolve or move them individually before archiving the project.`,
+      409
+    );
+  }
+}
+
+export class TodoistProjectArchiveConcurrencyError extends ApplicationError {
+  constructor() {
+    super(
+      'TODOIST_PROJECT_ARCHIVE_CONCURRENCY_UNVERIFIABLE',
+      'Todoist cannot guarantee zero open tasks at archive time. The project remains active.',
+      409
+    );
+  }
+}
+
+export class TodoistProjectSubprojectsError extends ApplicationError {
+  constructor() {
+    super(
+      'TODOIST_PROJECT_HAS_SUBPROJECTS',
+      'Move this project’s subprojects before archiving it in Life².',
+      409
+    );
   }
 }
 

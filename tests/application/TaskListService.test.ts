@@ -5,7 +5,11 @@ import type {
   TaskListRepository,
   TaskStatus
 } from '../../src/application/ports/TaskListRepository.js';
-import { DestructiveActionNotConfirmedError, ValidationError } from '../../src/domain/errors.js';
+import {
+  DestructiveActionNotConfirmedError,
+  TodoistProjectOpenTasksError,
+  ValidationError
+} from '../../src/domain/errors.js';
 import { TaskList } from '../../src/domain/TaskList.js';
 import { TaskListTask } from '../../src/domain/TaskListTask.js';
 
@@ -35,6 +39,8 @@ class InMemoryTaskListRepository implements TaskListRepository {
   }
 
   async archiveTaskList(listId: string): Promise<void> {
+    const open = await this.listTasks(listId, 'active');
+    if (open.length > 0) throw new TodoistProjectOpenTasksError(open.length);
     this.archivedIds.push(listId);
   }
 
@@ -121,24 +127,34 @@ describe('TaskListService', () => {
     await expect(service.createTaskList('   ')).rejects.toBeInstanceOf(ValidationError);
   });
 
-  it('holds individual delete and retirement before any project or task changes', async () => {
+  it('requires explicit deletion and archive confirmations before calling the provider', async () => {
     const repository = new InMemoryTaskListRepository();
     const service = new TaskListService(repository);
 
-    await expect(service.deleteTask('list-1', 'task-1')).rejects.toMatchObject({
-      code: 'PROVIDER_RETENTION_REQUIRED',
-      httpStatus: 409
-    });
+    await expect(service.deleteTask('list-1', 'task-1')).rejects.toBeInstanceOf(
+      DestructiveActionNotConfirmedError
+    );
+    await expect(service.deleteTask('list-1', 'task-1', true)).rejects.toBeInstanceOf(
+      DestructiveActionNotConfirmedError
+    );
     await expect(service.deleteTaskList('list-1', false)).rejects.toBeInstanceOf(
       DestructiveActionNotConfirmedError
     );
-    await expect(service.deleteTaskList('list-1', true)).rejects.toMatchObject({
-      code: 'PROVIDER_RETENTION_REQUIRED',
-      httpStatus: 409
-    });
     expect(repository.deletedIds).toEqual([]);
     expect(repository.completedIds).toEqual([]);
     expect(repository.archivedIds).toEqual([]);
+
+    await service.deleteTask('list-1', 'task-1', true, true);
+    expect(repository.deletedIds).toEqual(['task-1']);
+    await expect(service.deleteTaskList('list-1', true)).rejects.toMatchObject({
+      code: 'TODOIST_PROJECT_HAS_OPEN_TASKS',
+      httpStatus: 409
+    });
+    const empty = new InMemoryTaskListRepository(undefined, []);
+    await new TaskListService(empty).deleteTaskList('list-1', true);
+    expect(empty.archivedIds).toEqual(['list-1']);
+    expect(empty.completedIds).toEqual([]);
+    expect(empty.deletedIds).toEqual([]);
   });
 
   it('requires an exact permutation of all active task IDs when reordering', async () => {

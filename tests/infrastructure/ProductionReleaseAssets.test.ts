@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
@@ -11,13 +11,18 @@ describe('production release assets', () => {
   });
   it('keeps the approved Loop seed tool in the local-only image target', () => {
     const dockerfile = read('Dockerfile');
-    const compose = read('../compose.yaml');
 
     expect(dockerfile).toContain('FROM runtime AS local-development');
     expect(dockerfile).toContain('/app/dist/seed-approved-open-loops.cjs');
     expect(dockerfile.trimEnd().endsWith('FROM runtime AS production')).toBe(true);
-    expect(compose).toMatch(/lists-api:[\s\S]*?target: local-development/);
   });
+
+  it.skipIf(!existsSync('../compose.yaml'))(
+    'selects the Lists local-development image in the parent Life2 workspace',
+    () => {
+      expect(read('../compose.yaml')).toMatch(/lists-api:[\s\S]*?target: local-development/);
+    }
+  );
 
   it('uses a remote lockable backend and publishes immutable Lambda candidates', () => {
     const versions = read('terraform/versions.tf');

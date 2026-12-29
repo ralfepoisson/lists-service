@@ -55,3 +55,45 @@ Use the exact private capture digest and independently verified owner account.
 Replay the importer and check that it returns the same template ID, then read
 the exact ordered source content independently through the owner's Lists API.
 Leave the capture, tokens and contents out of release logs and source control.
+
+## Lists 0.17.0 on the retained Packing schema
+
+The Task Lists API returns HTTP 409 for project archive and does not send a
+provider archive request. Exact individual deletion still requires explicit
+cascade acknowledgement. The release manifest binds the immutable 0.16.0
+predecessor and all ten existing migration checksums. No migration runs during
+staging, activation or rollback.
+
+Publish with `LISTS_PACKING_SUCCESSOR_PREDECESSOR_MANIFEST` pointing to the
+protected manifest of the currently serving 0.16.0 release. Qualify the exact
+candidate and incumbent against a disposable PostgreSQL restore. Match Packing
+template and trip content, relationship facts, schema and migration checksums
+before and after replay. Test the route switch and rollback in the isolated
+environment, then independently verify scratch absence.
+
+The trusted operator reviews and installs the updated protected host tools.
+The root-owned 0700 Lists `development-release-evidence` directory holds a
+single-link root-owned 0600 `<revision>.json` with `schemaVersion: 1`,
+`environment: "isolated-development"`, the exact `revision`,
+`manifestSha256`, `functionalDevelopmentReceiptSha256` and
+`rollbackDevelopmentReceiptSha256`. Keep the actual evidence in protected
+release custody.
+
+The staging command admits only port 43243 and confirms the existing Lists
+route still serves the retained 0.16.0 image on 43242. It verifies the current
+database schema, exact candidate identity and routine heartbeat. The retained
+43240 and 43241 listeners, Apache ingress and Lambda alias stay in place.
+If staging fails after writing its intent, inspect the exact candidate Compose
+project, protection receipts and listener before retrying.
+
+Use the protected successor operator to activate the verified stage or restore
+the retained route with `--activate <revision>` or `--rollback <revision>`.
+Before activation the trusted operator must verify the protected backup and its
+restore evidence. Place a root-owned 0600 `protected-backup.json` in the
+candidate release directory with the exact `manifestSha256`, `backupFile`,
+`backupSha256`, `restoreLedgerFile` and `restoreLedgerSha256`. Use the
+`<revision>-packing-successor-<UTC timestamp>.dump` archive name and the standard
+exact-ID cleanup ledger. Read back the exact served revision and passive heartbeat
+after any route change. Rollback restores the retained Lists route and keeps
+the current schema and data. An unexpected route or alias requires
+reconciliation before any further effect.

@@ -54,6 +54,21 @@ def render_ingress(original, retained_port):
     return original.replace(b'http://127.0.0.1:' + old + b'/', f'http://127.0.0.1:{PORT}/'.encode())
 
 
+def render_successor_ingress(original):
+    """Plan a route change from the incumbent only after a separate staging step."""
+    port = str(PORT).encode()
+    host_pattern = rb'(?m)^[ \t]*ServerName[ \t]+lists\.life-sqrd\.com[ \t]*$'
+    proxy_pattern = rb'(?m)^[ \t]*(ProxyPass(?:Reverse)?)[ \t]+/[ \t]+http://127\.0\.0\.1:' + port + rb'/[^\S\n]*'
+    targets = re.findall(rb'http://127\.0\.0\.1:\d+/', original)
+    expected = b'http://127.0.0.1:' + port + b'/'
+    if (len(re.findall(host_pattern, original)) != 1
+        or original.count(b'<VirtualHost ') != 1 or original.count(b'</VirtualHost>') != 1
+        or re.findall(proxy_pattern, original) != [b'ProxyPass', b'ProxyPassReverse']
+        or targets != [expected, expected]):
+        raise ValueError('Lists route must exactly match the retained Packing listener')
+    return original.replace(expected, f'http://127.0.0.1:{host.PACKING_SUCCESSOR_PORT}/'.encode())
+
+
 def read_private_json(path):
     host._trusted_file(path, 0o600)
     return json.loads(path.read_bytes())

@@ -4,6 +4,7 @@ import json
 import pathlib
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'deploy' / 'ec2'))
@@ -73,7 +74,7 @@ class PackingAdmissionTest(unittest.TestCase):
         migrations = ROOT / 'migrations'
         candidate = release_contract.build_packing_successor_manifest(
             revision='e' * 40, image=image, migrations_dir=migrations, predecessor=self.packing)
-        self.assertEqual(candidate['version'], '0.17.0')
+        self.assertEqual(candidate['version'], '0.17.1')
         self.assertEqual(candidate['migrations'], self.packing['migrations'])
         self.assertEqual(candidate['predecessor'], {
             key: self.packing[key] for key in ('version', 'revision', 'image')
@@ -116,3 +117,16 @@ class PackingAdmissionTest(unittest.TestCase):
         self.assertEqual(config['services']['api']['ports'], ['127.0.0.1:43243:3000'])
         self.assertEqual(config['services']['api']['image'], manifest['image'])
         self.assertEqual(config['networks']['ingress'], {'external': True, 'name': network})
+
+
+    def test_selecting_rollback_does_not_depend_on_the_failed_candidate(self):
+        previous = {"version": "0.16.0", "revision": "a" * 40}
+        candidate = {"version": "0.17.1", "revision": "b" * 40}
+        with patch.object(packing_successor, "verify_version") as passive:
+            passive.side_effect = lambda _, manifest: (
+                self.fail("rollback queried the failed candidate") if manifest["version"] == candidate["version"] else None
+            )
+            with patch.object(packing_successor, "apply_ingress") as apply:
+                packing_successor.select_route(candidate, previous, b"candidate", b"original", rollback=True)
+                apply.assert_called_once_with(b"original")
+                passive.assert_called_once_with(packing_release.BASE, previous)

@@ -56,7 +56,7 @@ Replay the importer and check that it returns the same template ID, then read
 the exact ordered source content independently through the owner's Lists API.
 Leave the capture, tokens and contents out of release logs and source control.
 
-## Lists 0.17.0 on the retained Packing schema
+## Lists 0.17.1 on the retained Packing schema
 
 The Task Lists API returns HTTP 409 for project archive and does not send a
 provider archive request. Exact individual deletion still requires explicit
@@ -81,7 +81,7 @@ release custody.
 
 The staging command admits only port 43243 and confirms the existing Lists
 route still serves the retained 0.16.0 image on 43242. It verifies the current
-database schema, exact candidate identity and routine heartbeat. The retained
+database schema, exact candidate identity and container health and served version. The retained
 43240 and 43241 listeners, Apache ingress and Lambda alias stay in place.
 If staging fails after writing its intent, inspect the exact candidate Compose
 project, protection receipts and listener before retrying.
@@ -93,7 +93,7 @@ restore evidence. Place a root-owned 0600 `protected-backup.json` in the
 candidate release directory with the exact `manifestSha256`, `backupFile`,
 `backupSha256`, `restoreLedgerFile` and `restoreLedgerSha256`. Use the
 `<revision>-packing-successor-<UTC timestamp>.dump` archive name and the standard
-exact-ID cleanup ledger. Read back the exact served revision and passive heartbeat
+exact-ID cleanup ledger. Read back the exact served revision and the protected service health
 after any route change. Rollback restores the retained Lists route and keeps
 the current schema and data. An unexpected route or alias requires
 reconciliation before any further effect.

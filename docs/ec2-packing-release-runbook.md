@@ -56,7 +56,7 @@ Replay the importer and check that it returns the same template ID, then read
 the exact ordered source content independently through the owner's Lists API.
 Leave the capture, tokens and contents out of release logs and source control.
 
-## Lists 0.17.1 on the retained Packing schema
+## Lists 0.17.2 on the retained Packing schema
 
 The Task Lists API returns HTTP 409 for project archive and does not send a
 provider archive request. Exact individual deletion still requires explicit
@@ -97,3 +97,7 @@ exact-ID cleanup ledger. Read back the exact served revision and the protected s
 after any route change. Rollback restores the retained Lists route and keeps
 the current schema and data. An unexpected route or alias requires
 reconciliation before any further effect.
+
+The 0.17.2 patch moves the runtime to the pinned Node 24.24.0 Alpine image
+with verified security package versions. The existing builder still bundles
+the same application and keeps the accepted Packing database contract.

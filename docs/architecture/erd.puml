@@ -8,7 +8,7 @@ skinparam shadowing false
 note as StatusNote
   IMPLEMENTED LOGICAL MODEL
   Todoist remains the list/task system of record.
-  Lists 0.17.1 retains the Packing schema through migration 010.
+  Lists 0.17.2 retains the Packing schema through migration 010.
   Route rollback retains Packing rows and the same migration ledger.
   Loops are Lists-owned PostgreSQL records, verified on a disposable database.
   Provider fields were checked against Todoist API v1.

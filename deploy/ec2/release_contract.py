@@ -19,8 +19,8 @@ UPGRADE_VERSION = "0.12.2"
 RELATIONSHIP_VERSION = "0.13.0"
 SECTION_VERSION = "0.14.0"
 PACKING_VERSION = "0.16.0"
-PACKING_SUCCESSOR_VERSION = "0.17.1"
-INITIAL_PACKING_SUCCESSOR_VERSION = "0.17.0"
+PACKING_SUCCESSOR_VERSION = "0.17.2"
+PACKING_SUCCESSOR_HISTORY = ("0.17.0", "0.17.1")
 PREVIOUS_CALENDAR_VERSIONS = ("0.12.0", "0.12.1")
 LEGACY_UPGRADE_VERSIONS = ("0.10.1", "0.10.3", "0.10.4", "0.10.5", "0.10.6")
 LEGACY_UPGRADE_MIGRATIONS = ("001_loops.sql", "002_lists_tags.sql", "003_loop_seed_identity.sql", "004_loop_comments.sql", "005_loop_asset_references.sql")
@@ -32,7 +32,7 @@ PACKING_MIGRATIONS = RELATIONSHIP_MIGRATIONS + ("010_packing_lists.sql",)
 
 
 def migrations_for_version(version):
-    if version in (PACKING_VERSION, INITIAL_PACKING_SUCCESSOR_VERSION, PACKING_SUCCESSOR_VERSION):
+    if version in (PACKING_VERSION, *PACKING_SUCCESSOR_HISTORY, PACKING_SUCCESSOR_VERSION):
         return PACKING_MIGRATIONS
     if version in (RELATIONSHIP_VERSION, SECTION_VERSION):
         return RELATIONSHIP_MIGRATIONS
@@ -77,7 +77,7 @@ def validate_manifest(manifest):
         3: (RELATIONSHIP_VERSION,),
         4: (SECTION_VERSION,),
         5: (PACKING_VERSION,),
-        6: (INITIAL_PACKING_SUCCESSOR_VERSION, PACKING_SUCCESSOR_VERSION),
+        6: (*PACKING_SUCCESSOR_HISTORY, PACKING_SUCCESSOR_VERSION),
     }[schema]
     if manifest["component"] != "lists-service" or manifest["version"] not in versions:
         raise ValueError("release component or version mismatch")

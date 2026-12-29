@@ -31,6 +31,10 @@ case "$component_version" in
     predecessor="${LISTS_PACKING_PREDECESSOR_MANIFEST:?Exact accepted 0.14.0 predecessor manifest required}"
     python3 "$repo/deploy/ec2/release_contract.py" verify-packing-predecessor "$predecessor" "$repo/migrations"
     ;;
+  0.17.0)
+    predecessor="${LISTS_PACKING_SUCCESSOR_PREDECESSOR_MANIFEST:?Exact accepted 0.16.0 predecessor manifest required}"
+    python3 "$repo/deploy/ec2/release_contract.py" verify-packing-successor "$predecessor" "$repo/migrations"
+    ;;
   *) echo 'unsupported Lists candidate release version' >&2; exit 65 ;;
 esac
 account=154596858576
@@ -70,7 +74,10 @@ digest="$(aws ecr describe-images --region "$region" --repository-name "$reposit
 image="$registry/$repository@$digest"
 output="$repo/release-output/$sha"
 mkdir -p "$output"
-if [[ "$component_version" == 0.16.0 ]]; then
+if [[ "$component_version" == 0.17.0 ]]; then
+  python3 "$repo/deploy/ec2/release_contract.py" emit-packing-successor-manifest "$sha" "$image" \
+    "$repo/migrations" "$predecessor" "$output/release.json"
+elif [[ "$component_version" == 0.16.0 ]]; then
   python3 "$repo/deploy/ec2/release_contract.py" emit-packing-manifest "$sha" "$image" \
     "$repo/migrations" "$predecessor" "$output/release.json"
 elif [[ "$component_version" == 0.14.0 ]]; then

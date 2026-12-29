@@ -75,7 +75,7 @@ cloud "AWS" {
 
   package "Shared infrastructure adapters" as Infrastructure {
     component "Tenant Shopping repository\nconfigured project" as ShoppingRepository
-    component "Tenant Task Lists repository\nTodoist projects + tasks" as TaskListRepository
+    component "Tenant Task Lists repository\nTodoist exact task delete + read-only archive eligibility" as TaskListRepository
     component "Tenant connection catalogue\naccountId -> token secret ref" as TenantCatalog
     component "TodoistProjectResolver\nresolve or create once" as ProjectResolver
     component "Typed Todoist client\n(timeout, pagination, retry)" as TodoistClient
@@ -99,6 +99,7 @@ package "EC2 active release and guarded patch candidate" as Ec2Candidate {
   component "One-time database provisioner\nfixed four-role grants + root-only env" as DatabaseProvisioner
   component "Backup + scratch restore gate" as RestoreGate
   component "Loopback API + authenticated\ntenant-isolation smoke" as CandidateApi
+  component "Packing successor stage :43243\nSame schema, passive readiness" as PackingSuccessor
 }
 
 cloud "Todoist" {
@@ -112,7 +113,9 @@ RestClient --> Alb : HTTPS + bearer token
 Webapp --> Alb : HTTPS + Life2 JWT
 Route53 --> Alb
 Alb --> Apache : existing Lists host rule
-Apache --> CandidateApi : accepted loopback port
+Apache --> CandidateApi : retained Packing port :43242
+Apache ..> PackingSuccessor : protected selector after staging
+PackingSuccessor --> RestoreGate : requires isolated rehearsal
 Webapp --> LocalProxy : local same-origin request
 LocalProxy --> LocalApi
 LocalApi --> LocalComposition

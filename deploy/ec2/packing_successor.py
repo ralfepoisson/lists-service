@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import re
 import socket
@@ -162,8 +163,9 @@ def switch(revision, *, rollback):
     current, target = (manifest, previous) if rollback else (previous, manifest)
     old_route, new_route = (candidate, original) if rollback else (original, candidate)
     host._trusted_file(SITE, 0o644)
-    if SITE.read_bytes() != old_route:
-        raise ValueError("Lists site does not match the reviewed route")
+    allowed_routes = (old_route, new_route) if rollback else (old_route,)
+    if SITE.read_bytes() not in allowed_routes:
+        raise ValueError("Lists site does not match either recorded route")
     outcome = release / ("rollback.json" if rollback else "activation.json")
     if outcome.exists() or outcome.is_symlink():
         raise ValueError("reconcile the existing Lists route-switch receipt")
@@ -190,7 +192,12 @@ def switch(revision, *, rollback):
         verify_version(packing.BASE, current)
         host._write_or_verify_bytes(
             intent, (json.dumps(expected_intent, sort_keys=True) + "\n").encode())
-    if SITE.read_bytes() != old_route or host._alias_version() != alias:
+        directory_fd = os.open(release, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    if SITE.read_bytes() not in allowed_routes or host._alias_version() != alias:
         raise ValueError("Lists site or alias changed after recording the route-switch intent")
     select_route(current, target, old_route, new_route, rollback=rollback)
     if SITE.read_bytes() != new_route or host._alias_version() != alias:

@@ -8,21 +8,20 @@ RUN npm ci --ignore-scripts
 COPY . ./
 RUN npm run build
 
-FROM node:24.22.2-bookworm-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf383b1920c AS runtime
-RUN apt-get -o Acquire::Retries=0 update \
-    && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=0 install --yes --no-install-recommends --only-upgrade \
-        apt=2.6.2 libapt-pkg6.0=2.6.2 \
-        libc-bin=2.36-9+deb12u15 libc6=2.36-9+deb12u15 \
-        libpam-modules=1.5.2-6+deb12u3 libpam-modules-bin=1.5.2-6+deb12u3 \
-        libpam-runtime=1.5.2-6+deb12u3 libpam0g=1.5.2-6+deb12u3 \
-        login=1:4.13.1+dfsg1-0+deb12u1 passwd=1:4.13.1+dfsg1-0+deb12u1 \
-        bsdutils=1:2.38.1-5+deb12u4 libblkid1=2.38.1-5+deb12u4 \
-        libmount1=2.38.1-5+deb12u4 libsmartcols1=2.38.1-5+deb12u4 \
-        libuuid1=2.38.1-5+deb12u4 mount=2.38.1-5+deb12u4 \
-        util-linux=2.38.1-5+deb12u4 util-linux-extra=2.38.1-5+deb12u4 \
-        zlib1g=1:1.2.13.dfsg-1+deb12u1 \
-    && rm -rf /var/lib/apt/lists/*
-ARG COMPONENT_VERSION=0.17.1
+FROM node:24.24.0-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0 AS runtime
+RUN apk add --no-cache busybox=1.37.0-r35 busybox-binsh=1.37.0-r35 ssl_client=1.37.0-r35 zlib=1.4-r0 musl=1.2.6-r3 musl-utils=1.2.6-r3 libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 \
+    && apk info --exists 'busybox=1.37.0-r35' \
+    && apk info --exists 'busybox-binsh=1.37.0-r35' \
+    && apk info --exists 'ssl_client=1.37.0-r35' \
+    && apk info --exists 'zlib=1.4-r0' \
+    && apk info --exists 'musl=1.2.6-r3' \
+    && apk info --exists 'musl-utils=1.2.6-r3' \
+    && apk info --exists 'libcrypto3=3.5.10-r0' \
+    && apk info --exists 'libssl3=3.5.10-r0' \
+    && test "$(node --version)" = v24.24.0
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
+    && ! command -v npm && ! command -v npx
+ARG COMPONENT_VERSION=0.17.2
 ARG LIFE2_RELEASE_REVISION=development
 LABEL org.opencontainers.image.version=$COMPONENT_VERSION \
       org.opencontainers.image.revision=$LIFE2_RELEASE_REVISION

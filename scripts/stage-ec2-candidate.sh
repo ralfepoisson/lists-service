@@ -25,7 +25,7 @@ if [[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version
   operation='--prepare'
 fi
 
-if [[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$manifest")" == 0.17.1 ]]; then
+if [[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$manifest")" == 0.17.2 ]]; then
   runner='/usr/local/libexec/life2-lists/packing_successor.py'
   operation='--stage'
 fi

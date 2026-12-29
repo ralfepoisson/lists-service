@@ -3,6 +3,8 @@
 
 import argparse
 import hashlib
+import json
+import os
 import pathlib
 import re
 import socket
@@ -11,8 +13,9 @@ import backup_restore
 import host_candidate as host
 import packing_release as packing
 import section_release as shared
-from relationship_cutover import SITE, apply_ingress, passive_version, wait_for
-from release_contract import parse_manifest
+from candidate_smoke import _expect, _request
+from relationship_cutover import SITE, apply_ingress, wait_for
+from release_contract import PACKING_SUCCESSOR_VERSION, parse_manifest
 
 PORT = host.PACKING_SUCCESSOR_PORT
 
@@ -35,8 +38,7 @@ def inspect_predecessor(manifest, backup):
         raise ValueError("protected Packing predecessor or migration identities differ")
     compose = packing.read_private_json(path / packing.PREVIOUS_COMPOSE)
     network = shared.verify_ingress_network(compose, previous)
-    shared.verify_running(previous, packing.PORT)
-    passive_version(f"http://127.0.0.1:{packing.PORT}", previous["version"], previous["revision"])
+    verify_service(previous, packing.PORT)
     connection = dict(host=backup["PGHOST_HELPER"], port=5432, database=backup["PGDATABASE"],
                       user=backup["PGUSER_BACKUP"], password=backup["PGPASSWORD_BACKUP"])
     state = backup_restore._relationship_state(packing.PG_BIN, **connection)
@@ -69,20 +71,41 @@ def api_compose(directory, manifest, network):
 
 
 def verify_service(manifest, port):
-    shared.verify_running(manifest, port)
-    passive_version(f"http://127.0.0.1:{port}", manifest["version"], manifest["revision"])
+    container = shared.verify_running(manifest, port)
+    health = host._run([host.DOCKER, "inspect", "--format", "{{.State.Health.Status}}", container])
+    if health.decode().strip() != "healthy":
+        raise ValueError("Lists container health check is unavailable")
+    verify_version(f"http://127.0.0.1:{port}", manifest)
+
+
+def verify_version(base, manifest):
+    served = _expect(*_request(base, "/version"), 200)
+    if (served.get("component") != "lists-service"
+            or any(served.get(key) != manifest[key] for key in ("version", "revision"))):
+        raise ValueError("Lists version does not match the protected release")
+
+
+def select_route(current, target, old_route, new_route, *, rollback):
+    try:
+        apply_ingress(new_route)
+        wait_for(lambda: verify_version(packing.BASE, target))
+    except Exception:
+        if not rollback and SITE.read_bytes() == new_route:
+            apply_ingress(old_route)
+            wait_for(lambda: verify_version(packing.BASE, current))
+        raise
 
 
 def stage(staged_path):
     directory, _, _, backup = shared.protected_context()
     manifest, data = host._snapshot_manifest(staged_path)
-    if manifest["schemaVersion"] != 6:
+    if manifest["schemaVersion"] != 6 or manifest["version"] != PACKING_SUCCESSOR_VERSION:
         raise ValueError("expected the same-schema successor manifest")
     revision = manifest["revision"]
     identity = hashlib.sha256(data).hexdigest()
     check_development_admission(identity, revision)
     previous, network = inspect_predecessor(manifest, backup)
-    passive_version(packing.BASE, previous["version"], previous["revision"])
+    verify_version(packing.BASE, previous)
     host._trusted_file(SITE, 0o644)
     original = SITE.read_bytes()
     packing.render_successor_ingress(original)
@@ -109,7 +132,7 @@ def stage(staged_path):
     if SITE.read_bytes() != original or host._alias_version() != alias:
         raise ValueError("Lists ingress or alias changed during staging")
     inspect_predecessor(manifest, backup)
-    passive_version(packing.BASE, previous["version"], previous["revision"])
+    verify_version(packing.BASE, previous)
     shared.write_json(release / "staged.json", {"manifestSha256": identity, "port": PORT,
                                                "aliasVersion": alias})
     print("lists_successor=staged revision=" + revision)
@@ -123,7 +146,7 @@ def switch(revision, *, rollback):
     host._trusted_file(path, 0o600)
     data = path.read_bytes()
     manifest = parse_manifest(data)
-    if manifest["schemaVersion"] != 6 or manifest["revision"] != revision:
+    if manifest["schemaVersion"] != 6 or manifest["version"] != PACKING_SUCCESSOR_VERSION or manifest["revision"] != revision:
         raise ValueError("unexpected Lists release manifest")
     identity = hashlib.sha256(data).hexdigest()
     check_development_admission(identity, revision)
@@ -140,8 +163,9 @@ def switch(revision, *, rollback):
     current, target = (manifest, previous) if rollback else (previous, manifest)
     old_route, new_route = (candidate, original) if rollback else (original, candidate)
     host._trusted_file(SITE, 0o644)
-    if SITE.read_bytes() != old_route:
-        raise ValueError("Lists site does not match the reviewed route")
+    allowed_routes = (old_route, new_route) if rollback else (old_route,)
+    if SITE.read_bytes() not in allowed_routes:
+        raise ValueError("Lists site does not match either recorded route")
     outcome = release / ("rollback.json" if rollback else "activation.json")
     if outcome.exists() or outcome.is_symlink():
         raise ValueError("reconcile the existing Lists route-switch receipt")
@@ -152,21 +176,33 @@ def switch(revision, *, rollback):
                 or not re.fullmatch(revision + r"-packing-successor-[0-9]{8}T[0-9]{12}Z\.dump", archive)):
             raise ValueError("protected Lists backup does not match the candidate")
         shared.verify_backup_receipt(receipt, archive)
-    if rollback and packing.read_private_json(release / "activation.json").get("manifestSha256") != identity:
-        raise ValueError("Lists rollback does not match the activated manifest")
-    verify_service(manifest, PORT)
-    passive_version(packing.BASE, current["version"], current["revision"])
-    try:
-        apply_ingress(new_route)
-        wait_for(lambda: passive_version(packing.BASE, target["version"], target["revision"]))
-        if SITE.read_bytes() != new_route or host._alias_version() != alias:
-            raise ValueError("Lists site or alias changed during selection")
-        shared.write_json(outcome, {"manifestSha256": identity, "servedRevision": target["revision"]})
-    except Exception:
-        if SITE.read_bytes() == new_route:
-            apply_ingress(old_route)
-        wait_for(lambda: passive_version(packing.BASE, current["version"], current["revision"]))
-        raise
+    intent = release / "activation-intent.json"
+    expected_intent = {
+        **stage_receipt,
+        "previousRouteSha256": hashlib.sha256(original).hexdigest(),
+        "candidateRouteSha256": hashlib.sha256(candidate).hexdigest(),
+    }
+    if rollback:
+        # The exact route and intent can establish a switched route after an
+        # interruption even when activation never reached its success receipt.
+        if packing.read_private_json(intent) != expected_intent:
+            raise ValueError("Lists rollback does not match the recorded route-switch intent")
+    else:
+        verify_service(manifest, PORT)
+        verify_version(packing.BASE, current)
+        host._write_or_verify_bytes(
+            intent, (json.dumps(expected_intent, sort_keys=True) + "\n").encode())
+        directory_fd = os.open(release, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    if SITE.read_bytes() not in allowed_routes or host._alias_version() != alias:
+        raise ValueError("Lists site or alias changed after recording the route-switch intent")
+    select_route(current, target, old_route, new_route, rollback=rollback)
+    if SITE.read_bytes() != new_route or host._alias_version() != alias:
+        raise ValueError("Lists site or alias changed during selection")
+    shared.write_json(outcome, {"manifestSha256": identity, "servedRevision": target["revision"]})
     print("lists_successor=selected revision=" + target["revision"])
 
 

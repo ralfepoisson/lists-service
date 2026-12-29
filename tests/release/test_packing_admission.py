@@ -74,7 +74,7 @@ class PackingAdmissionTest(unittest.TestCase):
         migrations = ROOT / 'migrations'
         candidate = release_contract.build_packing_successor_manifest(
             revision='e' * 40, image=image, migrations_dir=migrations, predecessor=self.packing)
-        self.assertEqual(candidate['version'], '0.17.1')
+        self.assertEqual(candidate['version'], '0.17.2')
         self.assertEqual(candidate['migrations'], self.packing['migrations'])
         self.assertEqual(candidate['predecessor'], {
             key: self.packing[key] for key in ('version', 'revision', 'image')
@@ -121,7 +121,7 @@ class PackingAdmissionTest(unittest.TestCase):
 
     def test_selecting_rollback_does_not_depend_on_the_failed_candidate(self):
         previous = {"version": "0.16.0", "revision": "a" * 40}
-        candidate = {"version": "0.17.1", "revision": "b" * 40}
+        candidate = {"version": "0.17.2", "revision": "b" * 40}
         with patch.object(packing_successor, "verify_version") as passive:
             passive.side_effect = lambda _, manifest: (
                 self.fail("rollback queried the failed candidate") if manifest["version"] == candidate["version"] else None

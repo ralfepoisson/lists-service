@@ -334,6 +334,52 @@ def perform_packing_rehearsal(*, predecessor, successor, apply_migrations, **bac
             "restoredPackingSchemaTableCount": 12}
 
 
+def perform_packing_successor_rehearsal(*, migrations, apply_migrations, **backup):
+    """Prove both release generations preserve an already upgraded Packing database."""
+    if set(migrations) != set(PACKING_MIGRATIONS):
+        raise BackupRestoreError("same-schema rehearsal requires migrations 001 through 010")
+
+    def inspect(database, user, password):
+        connection = dict(host=backup["host"], port=backup["port"], database=database,
+                          user=user, password=password)
+        bin_dir = pathlib.Path(backup["bin_dir"])
+        state = _relationship_state(bin_dir, **connection)
+        if (state["ledger"] != migrations or state["guards"] is not True
+                or _public_table_count(bin_dir, **connection) != 12):
+            raise BackupRestoreError("same-schema rehearsal requires the exact Packing baseline")
+        query = """
+          SET TIME ZONE 'UTC';
+          SELECT json_build_array(
+            (SELECT encode(sha256(convert_to(COALESCE(string_agg(
+                row_to_json(t)::text, chr(10) ORDER BY account_id, id),''),'UTF8')),'hex')
+             FROM public.packing_templates t),
+            (SELECT encode(sha256(convert_to(COALESCE(string_agg(
+                row_to_json(t)::text, chr(10) ORDER BY account_id, id),''),'UTF8')),'hex')
+             FROM public.packing_trips t))
+        """
+        state["packing"] = _run(bin_dir / "psql",
+            ["-XqAt", "-v", "ON_ERROR_STOP=1", "-d", database, "-c", query],
+            **{key: connection[key] for key in ("host", "port", "user", "password")}).stdout.strip()
+        return state
+
+    source = (backup["database"], backup["backup_user"], backup["backup_password"])
+    before = inspect(*source)
+
+    def verify_scratch(scratch):
+        target = (scratch, backup["restore_user"], backup["restore_password"])
+        if inspect(*target) != before:
+            raise BackupRestoreError("restored Lists data differs from the accepted Packing baseline")
+        for apply in apply_migrations:
+            apply(scratch)
+            if inspect(*target) != before:
+                raise BackupRestoreError("a release changed existing Lists data or migration state")
+
+    result = perform_backup_restore(rehearsal=verify_scratch, **backup)
+    if result["schema_table_count"] != 12 or not result["scratch_cleanup_verified"] or inspect(*source) != before:
+        raise BackupRestoreError("Packing rehearsal did not preserve the source or verify cleanup")
+    return {**result, "packingFactsPreserved": True, "sameSchemaRollbackVerified": True}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("environment", type=pathlib.Path)

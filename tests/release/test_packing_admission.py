@@ -1,5 +1,6 @@
 """Contract coverage for the protected Packing release and retained Sections routes."""
 
+import json
 import pathlib
 import sys
 import unittest
@@ -9,6 +10,7 @@ sys.path.insert(0, str(ROOT / 'deploy' / 'ec2'))
 
 import host_candidate
 import packing_release
+import packing_successor
 import release_contract
 
 
@@ -65,3 +67,52 @@ class PackingAdmissionTest(unittest.TestCase):
                 packing_release.render_ingress(original, port)
         with self.assertRaises(ValueError):
             host_candidate.render_ingress_upgrade(route, packing_release.PORT)
+
+    def test_same_schema_successor_pins_the_running_packing_baseline(self):
+        image = release_contract.IMAGE_PREFIX + 'e' * 64
+        migrations = ROOT / 'migrations'
+        candidate = release_contract.build_packing_successor_manifest(
+            revision='e' * 40, image=image, migrations_dir=migrations, predecessor=self.packing)
+        self.assertEqual(candidate['version'], '0.17.0')
+        self.assertEqual(candidate['migrations'], self.packing['migrations'])
+        self.assertEqual(candidate['predecessor'], {
+            key: self.packing[key] for key in ('version', 'revision', 'image')
+        })
+        self.assertEqual(release_contract.parse_manifest(json.dumps(candidate)), candidate)
+        with self.assertRaises(ValueError):
+            release_contract.build_packing_successor_manifest(
+                revision='e' * 40, image=image, migrations_dir=migrations, predecessor=self.sections)
+        drifted = {**self.packing, 'migrations': {
+            **self.packing['migrations'], '010_packing_lists.sql': '0' * 64,
+        }}
+        with self.assertRaises(ValueError):
+            release_contract.build_packing_successor_manifest(
+                revision='e' * 40, image=image, migrations_dir=migrations, predecessor=drifted)
+
+    def test_packing_successor_route_preserves_only_the_retained_lists_vhost(self):
+        route = (b'<VirtualHost *:8080>\nServerName lists.life-sqrd.com\n'
+                 b'ProxyPass / http://127.0.0.1:43242/\n'
+                 b'ProxyPassReverse / http://127.0.0.1:43242/\n</VirtualHost>\n')
+        self.assertEqual(packing_release.render_successor_ingress(route),
+                         route.replace(b':43242/', b':43243/'))
+        for wrong in (
+            route + route,
+            route.replace(b':43242/', b':43240/'),
+            route.replace(b'ProxyPassReverse /', b'ProxyPassReverse /other'),
+            route + b'ProxyPass / http://127.0.0.1:43242/\n',
+            route.replace(b'lists.life-sqrd.com', b'other.life-sqrd.com'),
+        ):
+            with self.assertRaises(ValueError):
+                packing_release.render_successor_ingress(wrong)
+
+
+    def test_packing_successor_compose_binds_loopback_and_cannot_run_migrations(self):
+        manifest = release_contract.build_packing_successor_manifest(
+            revision='e' * 40, image=release_contract.IMAGE_PREFIX + 'e' * 64,
+            migrations_dir=ROOT / 'migrations', predecessor=self.packing)
+        network = 'life2-lists-' + self.packing['revision'][:12] + '_ingress'
+        config = packing_successor.api_compose(host_candidate.APP_ROOT / 'shared', manifest, network)
+        self.assertEqual(list(config['services']), ['api'])
+        self.assertEqual(config['services']['api']['ports'], ['127.0.0.1:43243:3000'])
+        self.assertEqual(config['services']['api']['image'], manifest['image'])
+        self.assertEqual(config['networks']['ingress'], {'external': True, 'name': network})

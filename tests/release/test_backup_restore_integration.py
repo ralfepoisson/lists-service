@@ -44,6 +44,67 @@ class RealPostgresBackupRestoreTest(unittest.TestCase):
             self.assertTrue(backup.read_bytes().startswith(b"PGDMP"))
             self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
 
+    def test_packing_successor_restore_preserves_templates_and_trips(self):
+        parsed = urlsplit(os.environ["LISTS_TEST_DATABASE_URL"])
+        self.assertEqual((parsed.scheme, parsed.hostname, parsed.username, parsed.path),
+                         ("postgresql", "127.0.0.1", "lists_test", "/postgres"))
+        self.assertIsNotNone(parsed.port)
+        self.assertNotEqual(parsed.port, 5432)
+        bin_dir = pathlib.Path(os.environ["POSTGRES_BIN_DIR"])
+        migrations = {name: hashlib.sha256((ROOT / "migrations" / name).read_bytes()).hexdigest()
+                      for name in release_contract.PACKING_MIGRATIONS}
+        template_id = "00000000-0000-4000-8000-000000000017"
+
+        def query(database, sql):
+            return backup_restore._run(
+                bin_dir / "psql", ["-XqAt", "-v", "ON_ERROR_STOP=1", "-d", database, "-c", sql],
+                user=parsed.username, password="", host=parsed.hostname, port=parsed.port,
+            ).stdout.strip()
+
+        def apply_candidate(scratch):
+            subprocess.run(
+                ["node", str(ROOT / "dist" / "migrate.cjs")],
+                cwd=ROOT, check=True, stdout=subprocess.DEVNULL,
+                env={**os.environ, "DATABASE_URL": f"postgresql://{parsed.username}@127.0.0.1:{parsed.port}/{scratch}"},
+            )
+
+        try:
+            query("postgres", f"""
+                INSERT INTO packing_templates(account_id,id,name,categories)
+                VALUES ('successor-fixture','{template_id}','Retained template','[]');
+                INSERT INTO packing_trips(account_id,id,name,template_id,template_revision,template_name,categories,
+                                          creation_key,creation_request_sha256)
+                VALUES ('successor-fixture','{template_id}','Retained trip','{template_id}',1,'Retained template','[]',
+                        '{template_id}',repeat('0',64));
+            """)
+            with tempfile.TemporaryDirectory() as directory:
+                inputs = dict(host=parsed.hostname, port=parsed.port, database="postgres",
+                              backup_user=parsed.username, backup_password="",
+                              restore_user=parsed.username, restore_password="", bin_dir=bin_dir)
+                evidence = backup_restore.perform_packing_successor_rehearsal(
+                    migrations=migrations, apply_migrations=[apply_candidate, apply_candidate],
+                    backup_path=pathlib.Path(directory) / "same-schema.dump", **inputs,
+                )
+                self.assertTrue(evidence["packingFactsPreserved"])
+                self.assertTrue(evidence["scratch_cleanup_verified"])
+
+                def change_trip(scratch):
+                    query(scratch, f"UPDATE packing_trips SET name='Corrupted' WHERE id='{template_id}'")
+
+                with self.assertRaisesRegex(backup_restore.BackupRestoreError, "changed existing Lists data"):
+                    backup_restore.perform_packing_successor_rehearsal(
+                        migrations=migrations, apply_migrations=[change_trip],
+                        backup_path=pathlib.Path(directory) / "corruption-control.dump", **inputs,
+                    )
+                self.assertEqual(query("postgres", f"SELECT name FROM packing_trips WHERE id='{template_id}'"),
+                                 b"Retained trip")
+                self.assertEqual(query("postgres", "SELECT count(*) FROM pg_database WHERE datname LIKE 'lists_restore_%'"),
+                                 b"0")
+        finally:
+            query("postgres", f"DELETE FROM packing_trips WHERE account_id='successor-fixture' AND id='{template_id}'; "
+                  f"DELETE FROM packing_templates WHERE account_id='successor-fixture' AND id='{template_id}';")
+            self.assertEqual(query("postgres", f"SELECT count(*) FROM packing_templates WHERE id='{template_id}'"), b"0")
+
     def test_empty_pre_migration_database_can_be_backed_up_and_restored(self):
         parsed = urlsplit(os.environ["LISTS_TEST_DATABASE_URL"])
         bin_dir = pathlib.Path(os.environ["POSTGRES_BIN_DIR"])

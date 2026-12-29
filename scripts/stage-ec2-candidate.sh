@@ -25,6 +25,11 @@ if [[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version
   operation='--prepare'
 fi
 
+if [[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$manifest")" == 0.17.0 ]]; then
+  runner='/usr/local/libexec/life2-lists/packing_successor.py'
+  operation='--stage'
+fi
+
 staging="/tmp/life2-lists-release-$sha"
 ssh -o BatchMode=yes "$host" "test ! -e '$staging' && install -d -m 0700 -- '$staging'"
 scp -q "$manifest" "$host:$staging/release.json"
